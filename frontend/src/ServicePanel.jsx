@@ -3,7 +3,7 @@ import { Icon } from './icons'
 import { defaultServiceName, itemMatches } from './service'
 
 // openSong: the song or scripture open in the slide grid; liveSong: what is on screen.
-export default function ServicePanel({ service, openSong, liveSong, onOpenItem, onAddOpen, onAddScripture }) {
+export default function ServicePanel({ service, openSong, liveSong, onOpenItem, onAddSongs, onAddScripture }) {
   const { setlists, active } = service
   const confirm = useConfirm()
   const prompt = usePrompt()
@@ -95,18 +95,16 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
           </li>
         ))}
         {active && !active.items.length && (
-          <li className="empty">Nothing planned yet. Open a song and press <b>Add to service</b>, or add a scripture.</li>
+          <li className="empty">Nothing planned yet. Press <b>Add song</b> to pick from the library, or add a scripture.</li>
         )}
         {!active && <li className="empty">Plan the songs for a service in order. Press + to start one.</li>}
       </ol>
 
       {active && (
         <div className="svc__foot">
-          {onAddOpen && (
-            <button className="btn btn--small" onClick={onAddOpen}>
-              <Icon name="plus" size={14} /> Add open song
-            </button>
-          )}
+          <button className="btn btn--small" onClick={onAddSongs}>
+            <Icon name="plus" size={14} /> Add song
+          </button>
           <button className="btn btn--small" onClick={onAddScripture}>
             <Icon name="book" size={14} /> Scripture
           </button>

@@ -17,6 +17,7 @@ import { itemMatches, scriptureSong, songTarget, useService } from './service'
 import ServicePanel from './ServicePanel'
 import SongBackground from './SongBackground'
 import SongEditor from './SongEditor'
+import SongPicker from './SongPicker'
 import Stage from './Stage'
 import TextPanel from './TextPanel'
 import { useTheme } from './theme'
@@ -37,7 +38,7 @@ export default function Operator() {
   const [songs, setSongs] = useState([])
   const [query, setQuery] = useState('')
   const [opened, setOpened] = useState(null) // the song or scripture being browsed, not necessarily live
-  const [modal, setModal] = useState(null) // null | 'new' | 'edit' | 'online' | 'qr' | 'scripture-new' | 'scripture-edit'
+  const [modal, setModal] = useState(null) // null | 'new' | 'edit' | 'online' | 'qr' | 'scripture-new' | 'scripture-edit' | 'add-songs'
   const [pane, setPane] = useState('library') // which panel shows on phones / small tablets
   const [libTab, setLibTab] = useState('library') // 'library' | 'service'
   const [error, setError] = useState('')
@@ -257,7 +258,8 @@ export default function Operator() {
 
   const nowText =
     mode === 'live' && current
-      ? `${state.song.title}${current.label ? ` / ${current.label}` : ''}`
+      ? // A scripture's slide label is its reference, which is already the title.
+        `${state.song.title}${current.label && current.label !== state.song.title ? ` / ${current.label}` : ''}`
       : mode === 'message'
         ? state.message
         : mode === 'logo'
@@ -394,7 +396,7 @@ export default function Operator() {
             openSong={song}
             liveSong={mode === 'live' ? state.song : null}
             onOpenItem={openItem}
-            onAddOpen={song && !isScripture && servicePos < 0 ? () => service.addSong(song) : null}
+            onAddSongs={() => setModal('add-songs')}
             onAddScripture={() => setModal('scripture-new')}
           />
         )}
@@ -614,6 +616,9 @@ export default function Operator() {
       )}
       {modal === 'online' && <OnlineSearch onImported={imported} onClose={() => setModal(null)} />}
       {modal === 'qr' && <RemoteQR onClose={() => setModal(null)} />}
+      {modal === 'add-songs' && service.active && (
+        <SongPicker service={service.active} onAdded={service.refresh} onClose={() => setModal(null)} />
+      )}
       {(modal === 'scripture-new' || (modal === 'scripture-edit' && isScripture)) && (
         <ScriptureEditor
           item={modal === 'scripture-edit' ? song : null}

@@ -1,8 +1,6 @@
 /* ---------- theme ---------- */
 :root {
   --bg: #eef8f0;
-  --bg-glow: radial-gradient(1100px 520px at 100% 0%, #d4f7dc 0%, transparent 60%),
-    radial-gradient(900px 480px at 0% 100%, #e6fbd0 0%, transparent 55%);
   --panel: #ffffff;
   --panel-2: #f3fbf4;
   --hover: #eaf8ec;
@@ -18,12 +16,12 @@
   --green-soft: #dcfce7;
   --lime: #84cc16;
   --on-green: #ffffff;
-  --primary: linear-gradient(180deg, #1cb352 0%, #15803d 100%);
-  --primary-hover: linear-gradient(180deg, #22c55e 0%, #16803c 100%);
+  --primary: #16a34a;
+  --primary-hover: #15803d;
   --warn: #d97706;
   --danger: #dc2626;
   --teal: #0d9488;
-  --bar: linear-gradient(100deg, #0a4d26 0%, #15803d 50%, #1f9e46 78%, #5f9e16 100%);
+  --bar: #15803d;
   --shadow: 0 1px 2px rgba(16, 70, 34, .06), 0 4px 16px rgba(16, 70, 34, .07);
   --shadow-lg: 0 24px 60px rgba(6, 46, 20, .28);
 
@@ -44,8 +42,6 @@
 
 :root[data-theme='dark'] {
   --bg: #06110a;
-  --bg-glow: radial-gradient(1100px 520px at 100% 0%, #0f3a1f 0%, transparent 60%),
-    radial-gradient(900px 480px at 0% 100%, #142e0c 0%, transparent 55%);
   --panel: #0b1a10;
   --panel-2: #0f2316;
   --hover: #12301d;
@@ -61,12 +57,12 @@
   --green-soft: #12301d;
   --lime: #a3e635;
   --on-green: #03140a;
-  --primary: linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
-  --primary-hover: linear-gradient(180deg, #86efac 0%, #2fd067 100%);
+  --primary: #22c55e;
+  --primary-hover: #4ade80;
   --warn: #f59e0b;
   --danger: #f87171;
   --teal: #2dd4bf;
-  --bar: linear-gradient(100deg, #03200d 0%, #0b4220 55%, #12632c 85%, #3a5c10 100%);
+  --bar: #0b4220;
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 4px 16px rgba(0, 0, 0, .3);
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, .55);
 
@@ -255,7 +251,7 @@ input:focus, select:focus, textarea:focus {
   grid-template-columns: 270px minmax(0, 1fr) 350px;
   grid-template-rows: 60px minmax(0, 1fr) auto;
   height: 100dvh;
-  background: var(--bg-glow), var(--bg);
+  background: var(--bg);
 }
 .op__bar {
   grid-column: 1 / -1;
@@ -951,7 +947,7 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   gap: 16px;
   padding: 12px 24px;
-  background: linear-gradient(100deg, #03200d, #0b4220 60%, #12632c);
+  background: #0b4220;
   font-size: clamp(14px, 1.6vw, 22px);
 }
 .sd__song { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1075,7 +1071,7 @@ input:focus, select:focus, textarea:focus {
   max-width: 720px;
   margin: 0 auto;
   font-size: 15px;
-  background: var(--bg-glow), var(--bg);
+  background: var(--bg);
 }
 .remote__bar {
   display: flex;
@@ -1090,7 +1086,8 @@ input:focus, select:focus, textarea:focus {
 .conn.is-on { background: #4ade80; }
 .remote__title { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote__count { font: 600 13px var(--mono); color: #d9fbe3; }
-.remote__stage { width: auto; margin: 12px 14px 0; border-radius: var(--radius); box-shadow: var(--shadow); touch-action: pan-y; }
+/* A little smaller than the full width so more of the slide list fits on a phone. */
+.remote__stage { width: min(82%, 420px); margin: 10px auto 0; align-self: center; border-radius: var(--radius); box-shadow: var(--shadow); touch-action: pan-y; }
 .remote__views { margin: 10px 14px 0; align-self: stretch; display: grid; grid-template-columns: 1fr 1fr; }
 .remote__views button { justify-content: center; height: 36px; font-size: 14px; }
 .remote__songnav {
@@ -1174,8 +1171,8 @@ input:focus, select:focus, textarea:focus {
 .remote__nav {
   display: grid;
   grid-template-columns: 1fr 1.6fr;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 8px 14px;
   border-top: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1183,13 +1180,13 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 68px;
-  font-size: 18px;
+  gap: 5px;
+  height: 48px;
+  font-size: 16px;
   font-weight: 700;
   background: var(--panel-2);
   border: 1px solid var(--line-2);
-  border-radius: 14px;
+  border-radius: 12px;
   cursor: pointer;
 }
 .remote__btn--next { background: var(--primary); border-color: transparent; color: var(--on-green); box-shadow: 0 4px 16px color-mix(in srgb, var(--green) 35%, transparent); }
@@ -1382,3 +1379,41 @@ input:focus, select:focus, textarea:focus {
 }
 .pick__add:active { background: var(--green-soft); }
 .pick__add.is-in { background: var(--green-soft); border-color: transparent; cursor: default; }
+
+/* ---------- song picker: add songs from the library to a service ---------- */
+.sheet--songs { width: min(560px, 100%); height: min(680px, 100%); }
+.songpick__search { width: 100%; }
+.songpick__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 2px 2px 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* long titles shorten instead of widening the list */
+  gap: 6px;
+  align-content: start;
+}
+.songpick__foot { align-items: center; }
+.songpick__hint { color: var(--muted); font-size: 12px; }
+.pick__in {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-strong);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.pick__tick { color: var(--line-2); }
+.pick__tick.is-on { background: var(--primary); border-color: var(--primary); color: var(--on-green); }
+.pick:disabled, .pick__add:disabled { opacity: .6; cursor: default; }
+@media (max-width: 600px) {
+  .songpick__search { font-size: 16px; } /* stops iOS zooming on focus */
+  .songpick__foot .btn { height: 44px; }
+  .sheet--songs { width: 100%; height: 100%; padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+}

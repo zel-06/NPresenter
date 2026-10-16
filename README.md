@@ -49,13 +49,22 @@ The moon/sun button in the top bar switches between the light green theme and a 
 | Operator | `/` | Library, service plan, slides and live controls |
 | Output | `/output` | What the congregation sees (projector / TV) |
 | Stage | `/stage` | Confidence monitor for the worship team: current and next lyric plus a clock |
-| Remote | `/remote` | Phone remote for changing slides |
+| Remote | `/remote` | Phone remote: slides, screen buttons, songs and scripture |
 
 ## Service plan
 
-Use the **Service** tab in the library to plan the songs for a service in order. Open a song and press
-**Add to service**, then reorder with the arrows. While a song from the service is open, **Next song** (or the
-**N** key) opens the next one.
+Use the **Service** tab in the library to plan the songs for a service in order. Press **Add song** to choose
+from the library: tap a song to add it, or tick several and press **Add N songs**. Songs already in the service
+have a check mark. You can also open a song and press **Add to service**. Reorder with the arrows. While a song
+from the service is open, **Next song** (or the **N** key) opens the next one.
+
+### Scripture
+
+Press **Scripture** in the Service panel to add a Bible passage to that service. Type the reference (for example
+*John 3:16-17 (NIV)*) and paste the verses. A blank line starts a new slide, long paragraphs are split
+automatically, and the reference shows in the corner of every slide. A scripture belongs to that one service
+only; it is not added to the song library, and removing it from the service deletes it. Open it and press
+**Edit** to change it; if it is on screen, the screen updates as soon as you save.
 
 ## Logo and messages
 
@@ -67,6 +76,10 @@ Use the **Service** tab in the library to plan the songs for a service in order.
 - **Background**: pick a preset, or the droplet swatch for your own colour. Choose Solid, Gradient or Glow,
   set the colours with the colour pickers (and the angle for gradients), or start from a preset such as
   *Logo green*. **Darken** puts a black layer over any background so white lyrics stay readable.
+- **Song backgrounds**: the bar above the backgrounds saves the current background to a song with
+  **Save to song** (or **Update** after a change, **Forget** to remove it). It works on the live song, or on the
+  open song when nothing is live. When that song goes on screen, its saved background comes back by itself.
+  Slide thumbnails and *Up next* show each song with its saved background.
 - **Pictures & videos**: press **Upload** (or drag files onto the box) to add your own background images and
   videos. There is no size limit: files are sent in pieces with a progress bar, and are kept in
   `backend/media/`. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
@@ -81,9 +94,14 @@ Use the **Service** tab in the library to plan the songs for a service in order.
 
 Click **Remote** in the operator screen and scan the QR code with a phone on the same Wi-Fi.
 
+- **Screen buttons**: the bar under the header has a clock and **Clear**, **Black** and **Logo**, the same as
+  on the operator screen. Turning one on asks first, so a mis-tap can't blank the screen; turning it off doesn't.
 - **Slides**: tap Prev / Next, swipe the preview, or tap a slide in the list. **Prev song / Next song**
   step through the service plan.
-- **Songs**: pick a song from the service plan (or switch to another service), or search **All songs**.
+- **Songs**: pick a song or scripture from the service plan (or switch to another service), or search
+  **All songs**. In the service plan, **+ Song** opens the library to add songs (tick several to add them
+  together) and **Scripture** adds a passage. In All songs, **+** on a row adds that song to the service, and
+  **New** writes a new song and then offers to add it to the service.
 
 Choosing a song *loads* it with the screen cleared; tap Next or a slide to show the lyrics. The operator
 screen follows along. The chosen service is shared by the operator and every phone.
@@ -91,6 +109,14 @@ If the phone cannot open the page, allow Node.js through Windows Firewall for pr
 
 The live state lives on the Django server (Django Channels WebSockets), so the operator, the output
 window, the stage display and every phone stay in sync.
+
+## Confirmations
+
+Anything that is hard to undo asks first in a pop-up: deleting a song or service, removing a service item,
+closing the song or scripture editor with unsaved changes, importing a library, resetting the text style,
+and saving or forgetting a song background. On a phone, loading a song or scripture, switching the service,
+and Clear / Black / Logo ask too. Small notices (such as *Added to the service*) appear at the bottom for a
+few seconds.
 
 ## Songs from online
 
