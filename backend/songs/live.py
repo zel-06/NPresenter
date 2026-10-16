@@ -1,0 +1,362 @@
+"""What is on screen right now.
+
+The server owns the live state so every device (operator, output, stage display,
+phone remote) sees the same thing. It lives in memory: one Django process, one show.
+"""
+import copy
+import re
+import threading
+
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+
+from .models import Media, Setlist, SetlistItem, Song
+from .parsing import parse_slides, scripture_slides
+
+GROUP = "live"
+MAX_MESSAGE = 500
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# A preset key ("sans"), an installed font's family name, or "media:<id>" for an uploaded font.
+# Quotes, semicolons and braces are not allowed, so the name is safe inside CSS.
+FONT_RE = re.compile(r"^[\w .:&+()-]{1,120}$")
+DEFAULT_CUSTOM = {"type": "linear", "from": "#16a34a", "to": "#052e16", "angle": 160}
+DEFAULT_LOOK = {
+    "fontSize": 5.5,
+    "uppercase": False,
+    "background": "black",  # a preset key, "custom" to use `custom`, or "media" to use `media`
+    "custom": DEFAULT_CUSTOM,
+    "media": None,  # {"id", "url", "kind", "name"}; filled in by the server from the upload
+    "mediaFit": "cover",
+    "mediaLoop": True,
+    "mediaSound": False,
+    "mediaPaused": False,
+    "dim": 0,  # black overlay that keeps lyrics readable on bright backgrounds
+    "showLabel": False,
+    "animate": False,
+    "position": "center",
+    "font": "sans",
+    "fontUrl": None,  # set by the server for uploaded fonts
+    "fontWeight": 600,
+    "italic": False,
+    "textColor": "#ffffff",
+    "align": "center",
+    "lineHeight": 1.25,
+    "letterSpacing": 0,
+    "textEffect": "shadow",
+}
+SERVER_KEYS = {"fontUrl"}  # clients can't set these directly
+LOOK_KEYS = set(DEFAULT_LOOK) - SERVER_KEYS
+BOOL_KEYS = {"uppercase", "showLabel", "animate", "italic", "mediaLoop", "mediaSound", "mediaPaused"}
+COLOR_KEYS = {"textColor"}
+NUMBER_RANGES = {
+    "fontSize": (1, 20),
+    "dim": (0, 0.8),
+    "lineHeight": (0.8, 2.5),
+    "letterSpacing": (-0.1, 0.5),
+}
+MAX_DIM = NUMBER_RANGES["dim"][1]
+# Keys limited to a fixed set of values; anything else is ignored.
+LOOK_CHOICES = {
+    "position": {"top", "center", "bottom"},
+    "align": {"left", "center", "right"},
+    "textEffect": {"none", "shadow", "outline", "glow"},
+    "mediaFit": {"cover", "contain"},
+    "fontWeight": {300, 400, 500, 600, 700, 800, 900},
+}
+CUSTOM_TYPES = {"solid", "linear", "radial"}
+# The parts of the look that make up a background; these are what a song can save.
+BACKGROUND_KEYS = {"background", "custom", "media", "mediaFit", "mediaLoop", "mediaSound", "dim", "animate"}
+
+_lock = threading.Lock()
+_state = {
+    "song": None,  # {"id", "title", "slides"}
+    "index": None,  # None when a song is cued but no slide shown yet
+    "mode": "clear",  # "live" | "clear" | "black" | "logo" | "message"
+    "message": "",
+    "service": None,  # {"id", "name", "items": [{"song", "title", "artist"}]}; shared by every device
+    "mediaEpoch": 0,  # bumped by "media_restart" so every screen restarts the background video
+    "look": copy.deepcopy(DEFAULT_LOOK),
+}
+
+
+def snapshot():
+    with _lock:
+        return copy.deepcopy(_state)
+
+
+def _load(song_id):
+    song = Song.objects.filter(pk=song_id).first() if _is_number(song_id) else None
+    if song is None:
+        return None
+    return {"id": song.id, "kind": "song", "title": song.title, "slides": parse_slides(song.lyrics),
+            "background": song.background}
+
+
+def _load_item(item_id):
+    """A scripture from a service, shaped like a song so every screen can show it."""
+    item = SetlistItem.objects.filter(pk=item_id, kind="scripture").first() if _is_number(item_id) else None
+    if item is None:
+        return None
+    return {"id": f"scripture-{item.id}", "kind": "scripture", "item": item.id, "title": item.title,
+            "slides": scripture_slides(item.title, item.text), "background": None}
+
+
+def _load_target(msg):
+    return _load_item(msg["item_id"]) if msg.get("item_id") is not None else _load(msg.get("song_id"))
+
+
+def _load_service(setlist_id):
+    setlist = Setlist.objects.filter(pk=setlist_id).first() if setlist_id else None
+    if setlist is None:
+        return None
+    items = [
+        {"id": item.id, "kind": item.kind, "song": item.song_id,
+         "title": item.song.title if item.kind == "song" else item.title,
+         "artist": item.song.artist if item.kind == "song" else ""}
+        for item in setlist.items.select_related("song")
+    ]
+    return {"id": setlist.id, "name": setlist.name, "items": items}
+
+
+def _clamp(index, song):
+    if not song or not song["slides"]:
+        return None
+    return max(0, min(int(index), len(song["slides"]) - 1))
+
+
+def _toggle(s, mode):
+    """Turn a full-screen mode on, or back off to the lyrics (or clear if there are none)."""
+    if s["mode"] == mode:
+        s["mode"] = "live" if s["song"] and s["index"] is not None else "clear"
+    else:
+        s["mode"] = mode
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid_custom(value):
+    if not isinstance(value, dict):
+        return {}
+    out = {}
+    if value.get("type") in CUSTOM_TYPES:
+        out["type"] = value["type"]
+    for key in ("from", "to"):
+        if isinstance(value.get(key), str) and HEX_RE.match(value[key]):
+            out[key] = value[key].lower()
+    if _is_number(value.get("angle")):
+        out["angle"] = int(value["angle"]) % 360
+    return out
+
+
+def _look_patch(msg):
+    patch = msg.get("look")
+    return patch if isinstance(patch, dict) else {}
+
+
+def _media_info(item):
+    return {"id": item.id, "url": item.file.url, "kind": item.kind, "name": item.name}
+
+
+def _resolve(patch):
+    """Database lookups a look patch needs, done before taking the lock."""
+    out = {}
+    media = patch.get("media")
+    if isinstance(media, dict) and _is_number(media.get("id")):
+        item = Media.objects.filter(pk=int(media["id"]), kind__in=("image", "video")).first()
+        out["media"] = _media_info(item) if item else None
+    font = patch.get("font")
+    if isinstance(font, str) and font.startswith("media:"):
+        key = font.removeprefix("media:")
+        item = Media.objects.filter(pk=int(key), kind="font").first() if key.isdigit() else None
+        out["fontUrl"] = item.file.url if item else None
+    return out
+
+
+def _apply_look(look, patch, resolved):
+    for key, value in patch.items():
+        if key not in LOOK_KEYS:
+            continue
+        if key == "custom":
+            look["custom"] = {**look["custom"], **_valid_custom(value)}
+        elif key == "media":
+            if resolved.get("media"):
+                look["media"] = resolved["media"]
+        elif key == "font":
+            if not isinstance(value, str) or not FONT_RE.match(value):
+                continue
+            if value.startswith("media:"):
+                if not resolved.get("fontUrl"):
+                    continue
+                look["fontUrl"] = resolved["fontUrl"]
+            else:
+                look["fontUrl"] = None
+            look["font"] = value
+        elif key in NUMBER_RANGES:
+            if _is_number(value):
+                low, high = NUMBER_RANGES[key]
+                look[key] = round(max(low, min(float(value), high)), 3)
+        elif key in BOOL_KEYS:
+            if isinstance(value, bool):
+                look[key] = value
+        elif key in COLOR_KEYS:
+            if isinstance(value, str) and HEX_RE.match(value):
+                look[key] = value.lower()
+        elif key in LOOK_CHOICES:
+            if not isinstance(value, bool) and value in LOOK_CHOICES[key]:
+                look[key] = value
+        elif key == "background":
+            if isinstance(value, str) and 0 < len(value) <= 40:
+                look[key] = value
+
+
+def clean_background(data):
+    """A background a song can save: only background keys, validated, with the upload looked up.
+    Returns None when it can't be used (for example its picture was deleted)."""
+    if not isinstance(data, dict):
+        return None
+    patch = {key: value for key, value in data.items() if key in BACKGROUND_KEYS}
+    look = copy.deepcopy(DEFAULT_LOOK)
+    _apply_look(look, patch, _resolve(patch))
+    if look["background"] == "media" and not look["media"]:
+        return None
+    return {key: look[key] for key in BACKGROUND_KEYS}
+
+
+def _song_background(loaded):
+    """(patch, resolved) to apply a loaded song's saved background, or None. Runs before the lock."""
+    saved = (loaded or {}).get("background")
+    if not isinstance(saved, dict):
+        return None
+    patch = {key: value for key, value in saved.items() if key in BACKGROUND_KEYS}
+    resolved = _resolve(patch)
+    if patch.get("background") == "media" and not resolved.get("media"):
+        patch.pop("background", None)  # its picture or video was deleted
+        patch.pop("media", None)
+    return patch, resolved
+
+
+def _forget_media(look, media_id):
+    """An upload was deleted: stop using it. Returns True if the look changed."""
+    changed = False
+    if (look.get("media") or {}).get("id") == media_id:
+        look["media"] = None
+        if look["background"] == "media":
+            look["background"] = "black"
+        changed = True
+    if look["font"] == f"media:{media_id}":
+        look["font"], look["fontUrl"] = "sans", None
+        changed = True
+    return changed
+
+
+def apply(msg):
+    """Apply one command from a client. Returns the new state, or None if nothing changed."""
+    action = msg.get("action")
+    loaded = service = song_background = None
+    resolved = {}
+    # Query outside the lock.
+    if action in ("goto", "cue"):
+        loaded = _load_target(msg)
+        song_background = _song_background(loaded)
+    elif action == "reload":
+        loaded = _load(msg.get("song_id"))
+    elif action == "scripture_reload":
+        current = _state["song"]
+        if not current or current.get("kind") != "scripture":
+            return None
+        loaded = _load_item(current["item"])
+    elif action == "service":
+        service = _load_service(msg.get("id"))
+    elif action == "look":
+        resolved = _resolve(_look_patch(msg))
+    elif action == "service_reload":
+        current = _state["service"]
+        if not current or msg.get("id") not in (None, current["id"]):
+            return None
+        service = _load_service(current["id"])
+
+    with _lock:
+        s = _state
+        if action in ("goto", "cue"):
+            if loaded is None or not loaded["slides"]:
+                return None
+            switching = not s["song"] or s["song"]["id"] != loaded["id"]
+            s["song"] = loaded
+            if action == "goto":
+                s["index"] = _clamp(msg.get("index", 0), loaded)
+                s["mode"] = "live"
+            else:
+                # Load without showing it; Next or a slide tap puts it on screen.
+                s["index"] = None
+                if s["mode"] == "live":
+                    s["mode"] = "clear"
+            # A song with a saved background brings it along when it goes up.
+            if switching and song_background:
+                _apply_look(s["look"], *song_background)
+        elif action == "scripture_reload":
+            if loaded is None or not loaded["slides"]:
+                s["song"], s["index"] = None, None
+                if s["mode"] == "live":
+                    s["mode"] = "clear"
+            else:
+                s["song"] = loaded
+                if s["index"] is not None:
+                    s["index"] = _clamp(s["index"], loaded)
+        elif action in ("next", "prev"):
+            if not s["song"] or not s["song"]["slides"]:
+                return None
+            step = 1 if action == "next" else -1
+            start = -1 if s["index"] is None else s["index"]
+            new = _clamp(start + step, s["song"])
+            if new == s["index"] and s["mode"] == "live":
+                return None
+            s["index"] = new
+            s["mode"] = "live"
+        elif action == "clear":
+            s["mode"] = "clear"
+        elif action == "black":
+            _toggle(s, "black")
+        elif action == "logo":
+            _toggle(s, "logo")
+        elif action == "message":
+            text = str(msg.get("text") or "").strip()[:MAX_MESSAGE]
+            if not text:
+                return None
+            s["message"] = text
+            s["mode"] = "message"
+        elif action == "look":
+            _apply_look(s["look"], _look_patch(msg), resolved)
+        elif action == "media_restart":
+            s["mediaEpoch"] += 1
+        elif action == "media_removed":
+            if not _forget_media(s["look"], msg.get("id")):
+                return None
+        elif action in ("service", "service_reload"):
+            s["service"] = service
+        elif action == "reload":
+            if not s["song"] or s["song"]["id"] != msg.get("song_id"):
+                return None
+            if loaded is None or not loaded["slides"]:
+                s["song"], s["index"] = None, None
+                if s["mode"] == "live":
+                    s["mode"] = "clear"
+            else:
+                s["song"] = loaded
+                if s["index"] is not None:
+                    s["index"] = _clamp(s["index"], loaded)
+        else:
+            return None
+        return copy.deepcopy(s)
+
+
+def broadcast(state):
+    async_to_sync(get_channel_layer().group_send)(GROUP, {"type": "live.state", "state": state})
+
+
+def apply_and_broadcast(msg):
+    state = apply(msg)
+    if state is not None:
+        broadcast(state)
+    return state

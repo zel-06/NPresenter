@@ -1,0 +1,247 @@
+import json
+import os
+import socket
+
+from django.db.models import Q
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods, require_POST
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action, api_view
+from rest_framework.response import Response
+
+from . import live, media, online
+from .models import Media, Setlist, SetlistItem, Song
+from .parsing import format_for_slides
+from .serializers import MediaSerializer, SetlistSerializer, SongListSerializer, SongSerializer, clean_items
+
+
+class SongViewSet(viewsets.ModelViewSet):
+    def get_queryset(self):
+        qs = Song.objects.all()
+        q = self.request.query_params.get("q")
+        if q:
+            qs = qs.filter(Q(title__icontains=q) | Q(artist__icontains=q) | Q(lyrics__icontains=q))
+        return qs
+
+    def get_serializer_class(self):
+        return SongListSerializer if self.action == "list" else SongSerializer
+
+    # Keep the screen (and the shared service list) in sync when a song is edited or deleted.
+    def perform_update(self, serializer):
+        song = serializer.save()
+        live.apply_and_broadcast({"action": "reload", "song_id": song.id})
+        live.apply_and_broadcast({"action": "service_reload"})
+
+    def perform_destroy(self, instance):
+        song_id = instance.id
+        instance.delete()
+        live.apply_and_broadcast({"action": "reload", "song_id": song_id})
+        live.apply_and_broadcast({"action": "service_reload"})
+
+    @action(detail=False, methods=["get"])
+    def export(self, request):
+        """The whole library as one JSON backup file."""
+        songs = Song.objects.order_by("title").values("title", "artist", "lyrics")
+        return Response({"app": "NPresenter", "version": 1, "songs": list(songs)})
+
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_songs(self, request):
+        """Add songs from a backup. Songs already in the library (same title and artist) are skipped."""
+        data = request.data
+        items = data.get("songs") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            return Response({"detail": "This is not an NPresenter backup file."}, status=status.HTTP_400_BAD_REQUEST)
+        existing = {(t.lower(), a.lower()) for t, a in Song.objects.values_list("title", "artist")}
+        new = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()[:200]
+            artist = str(item.get("artist") or "").strip()[:200]
+            key = (title.lower(), artist.lower())
+            if not title or key in existing:
+                continue
+            existing.add(key)
+            new.append(Song(title=title, artist=artist, lyrics=str(item.get("lyrics") or "")))
+        Song.objects.bulk_create(new)
+        return Response({"added": len(new), "skipped": len(items) - len(new)})
+
+
+class SetlistViewSet(viewsets.ModelViewSet):
+    queryset = Setlist.objects.prefetch_related("items__song")
+    serializer_class = SetlistSerializer
+
+    # Phones show the chosen service from the live state, so push edits to them; a scripture
+    # that is on screen follows its edits too.
+    def _changed(self, setlist_id):
+        live.apply_and_broadcast({"action": "service_reload", "id": setlist_id})
+        live.apply_and_broadcast({"action": "scripture_reload"})
+
+    def perform_update(self, serializer):
+        self._changed(serializer.save().id)
+
+    def perform_destroy(self, instance):
+        setlist_id = instance.id
+        instance.delete()
+        self._changed(setlist_id)
+
+    @action(detail=True, methods=["post"], url_path="items")
+    def add_item(self, request, pk=None):
+        """Append one song ({"song": id}) or scripture ({"kind": "scripture", "title", "text"})."""
+        setlist = self.get_object()
+        data = clean_items([dict(request.data)])[0]
+        SetlistItem.objects.create(
+            setlist=setlist, position=setlist.items.count(), kind=data["kind"],
+            song_id=data["song"], title=data["title"], text=data["text"],
+        )
+        self._changed(setlist.id)
+        return Response(SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data, status=status.HTTP_201_CREATED)
+
+
+class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    """Background images and videos, and lyric fonts. Uploads have no size limit."""
+
+    queryset = Media.objects.all()
+    serializer_class = MediaSerializer
+
+    def create(self, request):
+        upload = request.FILES.get("file")
+        if upload is None:
+            return Response({"detail": "No file was sent."}, status=status.HTTP_400_BAD_REQUEST)
+        kind = media.classify(upload.name, upload.content_type)
+        if kind is None:
+            return Response(
+                {"detail": f"{upload.name} is not an image, video or font file."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        item = Media.objects.create(
+            name=upload.name[:255],
+            kind=kind,
+            file=upload,
+            content_type=(upload.content_type or "")[:120],
+            size=upload.size or 0,
+        )
+        return Response(MediaSerializer(item).data, status=status.HTTP_201_CREATED)
+
+    def perform_destroy(self, instance):
+        media_id = instance.id
+        instance.file.delete(save=False)
+        instance.delete()
+        live.apply_and_broadcast({"action": "media_removed", "id": media_id})
+
+
+# Chunked uploads: start, append pieces in order, finish. The browser uses these for every upload.
+
+EXPIRED = "This upload has expired. Please upload the file again."
+
+
+@csrf_exempt
+@require_POST
+def upload_start(request):
+    return JsonResponse({"id": media.start_upload()}, status=201)
+
+
+@csrf_exempt
+@require_http_methods(["PUT"])
+def upload_chunk(request, upload_id):
+    path = media.part_path(upload_id)
+    if not path or not os.path.isfile(path):
+        return JsonResponse({"detail": EXPIRED}, status=404)
+    try:
+        offset = int(request.GET.get("offset", "0"))
+    except ValueError:
+        return JsonResponse({"detail": "Bad offset."}, status=400)
+    size = os.path.getsize(path)
+    if offset != size:
+        # A piece was lost or sent twice; the browser carries on from `size`.
+        return JsonResponse({"detail": "Out of order.", "size": size}, status=409)
+    return JsonResponse({"size": media.append_chunk(path, request)})
+
+
+@csrf_exempt
+@require_POST
+def upload_finish(request, upload_id):
+    path = media.part_path(upload_id)
+    if not path or not os.path.isfile(path):
+        return JsonResponse({"detail": EXPIRED}, status=404)
+    try:
+        data = json.loads(request.body or b"{}")
+    except ValueError:
+        data = {}
+    name = str(data.get("name") or "upload")[:255]
+    content_type = str(data.get("content_type") or "")[:120]
+    kind = media.classify(name, content_type)
+    if kind is None:
+        os.remove(path)
+        return JsonResponse({"detail": f"{name} is not an image, video or font file."}, status=400)
+    item = Media(name=name, kind=kind, content_type=content_type, size=os.path.getsize(path))
+    item.file.name = media.store_part(path, item, name)
+    item.save()
+    return JsonResponse(MediaSerializer(item).data, status=201)
+
+
+def _lan_ips():
+    ips = []
+    try:
+        # No packets are sent; this just asks the OS which interface routes outward.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ips.append(s.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+@api_view(["GET"])
+def network(request):
+    return Response({"ips": _lan_ips()})
+
+
+@api_view(["POST"])
+def format_lyrics(request):
+    """Re-flow pasted lyrics into slides of N lines (used by the song editor)."""
+    try:
+        lines = int(request.data.get("lines_per_slide", 2))
+    except (TypeError, ValueError):
+        lines = 2
+    return Response({"lyrics": format_for_slides(str(request.data.get("lyrics") or ""), lines)})
+
+
+@api_view(["GET"])
+def online_search(request):
+    q = request.query_params.get("q", "").strip()
+    if len(q) < 2:
+        return Response([])
+    try:
+        return Response(online.search(q))
+    except online.OnlineError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(["GET"])
+def online_track(request):
+    try:
+        return Response(online.fetch(request.query_params.get("id", "")))
+    except online.OnlineError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(["POST"])
+def online_import(request):
+    try:
+        track = online.fetch(request.data.get("id", ""))
+    except online.OnlineError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+    song = Song.objects.create(
+        title=track["title"][:200],
+        artist=track["artist"][:200],
+        lyrics=format_for_slides(track["lyrics"], request.data.get("lines_per_slide", 2)),
+    )
+    return Response(SongSerializer(song).data, status=status.HTTP_201_CREATED)
