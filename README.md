@@ -23,6 +23,9 @@ npm install
 
 After pulling an update, run `manage.py migrate` again so new tables (such as service setlists) are created.
 
+The library is kept in `backend/db.sqlite3` unless `DATABASE_URL` is set. To use Supabase Postgres instead (as
+on Render), set `DATABASE_URL` to the project's **transaction pooler** connection string (port 6543).
+
 To try things without touching the real library, point the backend at a copy with `DJANGO_DB_PATH` and
 `DJANGO_MEDIA_ROOT`, and the frontend at that backend with `VITE_BACKEND` (for example `http://127.0.0.1:8100`).
 
