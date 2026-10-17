@@ -15,8 +15,8 @@ import RemoteQR from './RemoteQR'
 import ScriptureEditor from './ScriptureEditor'
 import { itemMatches, scriptureSong, songTarget, useService } from './service'
 import ServicePanel from './ServicePanel'
-import SongBackground from './SongBackground'
 import SongEditor from './SongEditor'
+import SongLook from './SongLook'
 import SongPicker from './SongPicker'
 import Stage from './Stage'
 import TextPanel from './TextPanel'
@@ -195,12 +195,12 @@ export default function Operator() {
     return true
   }
 
-  // Save (or with null, forget) the background a song brings with it when it goes live.
-  const saveSongBackground = async (target, background) => {
+  // Save (or with null, forget) the look a song brings with it when it goes live.
+  const saveSongLook = async (target, songLook) => {
     try {
-      const saved = await api.saveSongBackground(target.id, background)
+      const saved = await api.saveSongLook(target.id, songLook)
       setOpened((cur) => (cur?.id === saved.id ? saved : cur))
-      notify(background ? `Background saved for “${saved.title}”` : `“${saved.title}” no longer has its own background`)
+      notify(songLook ? `Look saved for “${saved.title}”` : `“${saved.title}” no longer has its own look`)
     } catch (e) {
       notify(e.message, 'error')
     }
@@ -251,8 +251,9 @@ export default function Operator() {
   }
 
   const songIsLive = song && state.song?.id === song.id
-  // The live song gets the saved background; with none live, the open song does.
-  const bgTarget = state.song?.kind === 'song' ? state.song : song && !isScripture ? song : null
+  // The live song gets the saved look; with none live, the open song does.
+  const lookTarget = state.song?.kind === 'song' ? state.song : song && !isScripture ? song : null
+  // Thumbnails and "Up next" show the open song with its saved look.
   const thumbLook = song?.background ? { ...look, ...song.background } : look
   const next = songIsLive ? song.slides[(state.index ?? -1) + 1] : song?.slides[0]
 
@@ -452,7 +453,7 @@ export default function Operator() {
             </div>
             <div
               className="slides__grid"
-              style={{ '--thumb-bg': stageBackground(thumbLook), '--thumb-font': fontCss(look), '--thumb-color': look.textColor }}
+              style={{ '--thumb-bg': stageBackground(thumbLook), '--thumb-font': fontCss(thumbLook), '--thumb-color': thumbLook.textColor }}
             >
               {song.slides.map((sl) => {
                 const isLive = songIsLive && state.index === sl.index
@@ -570,8 +571,10 @@ export default function Operator() {
           </div>
         </form>
 
+        <div className="panel-head panel-head--sub"><span>Song look</span></div>
+        <SongLook target={lookTarget} look={look} onSave={saveSongLook} />
+
         <div className="panel-head panel-head--sub"><span>Background</span></div>
-        <SongBackground target={bgTarget} look={look} onSave={saveSongBackground} />
         <BackgroundPicker
           look={look}
           setLook={setLook}

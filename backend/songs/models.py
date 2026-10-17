@@ -11,7 +11,8 @@ class Song(models.Model):
         blank=True,
         help_text="Blank line separates slides. A line like [Verse 1] labels the slides after it.",
     )
-    # The background saved for this song; it goes live with the song. See live.BACKGROUND_KEYS.
+    # The look saved for this song (background, picture or video, and text style); it goes live
+    # with the song. Named for when it held only the background. See live.SONG_LOOK_KEYS.
     background = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -430,6 +430,7 @@ input:focus, select:focus, textarea:focus {
 .slides__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-auto-rows: max-content; /* full-size slides however many there are; the grid scrolls */
   gap: 14px;
   padding: 16px;
   overflow-y: auto;
@@ -451,6 +452,7 @@ input:focus, select:focus, textarea:focus {
 }
 .slide:hover { transform: translateY(-2px); border-color: var(--g); box-shadow: 0 8px 22px color-mix(in srgb, var(--g) 25%, transparent); }
 .slide__text {
+  flex-shrink: 0;
   aspect-ratio: 16 / 9;
   display: flex;
   align-items: center;
@@ -1323,7 +1325,7 @@ input:focus, select:focus, textarea:focus {
 }
 .slides__title .icon { vertical-align: -2px; color: var(--warn); }
 
-/* ---------- saved song background ---------- */
+/* ---------- saved song look ---------- */
 .songbg {
   display: flex;
   align-items: center;

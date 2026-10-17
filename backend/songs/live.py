@@ -64,8 +64,9 @@ LOOK_CHOICES = {
     "fontWeight": {300, 400, 500, 600, 700, 800, 900},
 }
 CUSTOM_TYPES = {"solid", "linear", "radial"}
-# The parts of the look that make up a background; these are what a song can save.
-BACKGROUND_KEYS = {"background", "custom", "media", "mediaFit", "mediaLoop", "mediaSound", "dim", "animate"}
+# What a song can save as its own look: the background (colour, picture or video) and the
+# text style. Not mediaPaused, which is a moment-to-moment control.
+SONG_LOOK_KEYS = LOOK_KEYS - {"mediaPaused"}
 
 _lock = threading.Lock()
 _state = {
@@ -211,25 +212,27 @@ def _apply_look(look, patch, resolved):
                 look[key] = value
 
 
-def clean_background(data):
-    """A background a song can save: only background keys, validated, with the upload looked up.
-    Returns None when it can't be used (for example its picture was deleted)."""
+def clean_song_look(data):
+    """A look a song can save, validated, with its uploads looked up. fontUrl is kept so slide
+    thumbnails can show an uploaded font. Returns None when it can't be used (for example its
+    picture was deleted)."""
     if not isinstance(data, dict):
         return None
-    patch = {key: value for key, value in data.items() if key in BACKGROUND_KEYS}
+    patch = {key: value for key, value in data.items() if key in SONG_LOOK_KEYS}
     look = copy.deepcopy(DEFAULT_LOOK)
     _apply_look(look, patch, _resolve(patch))
     if look["background"] == "media" and not look["media"]:
         return None
-    return {key: look[key] for key in BACKGROUND_KEYS}
+    return {key: look[key] for key in SONG_LOOK_KEYS | {"fontUrl"}}
 
 
-def _song_background(loaded):
-    """(patch, resolved) to apply a loaded song's saved background, or None. Runs before the lock."""
+def _song_look(loaded):
+    """(patch, resolved) to apply a loaded song's saved look, or None. Runs before the lock.
+    Looks saved before text styles were included only hold background keys; those still work."""
     saved = (loaded or {}).get("background")
     if not isinstance(saved, dict):
         return None
-    patch = {key: value for key, value in saved.items() if key in BACKGROUND_KEYS}
+    patch = {key: value for key, value in saved.items() if key in SONG_LOOK_KEYS}
     resolved = _resolve(patch)
     if patch.get("background") == "media" and not resolved.get("media"):
         patch.pop("background", None)  # its picture or video was deleted
@@ -254,12 +257,12 @@ def _forget_media(look, media_id):
 def apply(msg):
     """Apply one command from a client. Returns the new state, or None if nothing changed."""
     action = msg.get("action")
-    loaded = service = song_background = None
+    loaded = service = song_look = None
     resolved = {}
     # Query outside the lock.
     if action in ("goto", "cue"):
         loaded = _load_target(msg)
-        song_background = _song_background(loaded)
+        song_look = _song_look(loaded)
     elif action == "reload":
         loaded = _load(msg.get("song_id"))
     elif action == "scripture_reload":
@@ -292,9 +295,9 @@ def apply(msg):
                 s["index"] = None
                 if s["mode"] == "live":
                     s["mode"] = "clear"
-            # A song with a saved background brings it along when it goes up.
-            if switching and song_background:
-                _apply_look(s["look"], *song_background)
+            # A song with a saved look brings it along when it goes up.
+            if switching and song_look:
+                _apply_look(s["look"], *song_look)
         elif action == "scripture_reload":
             if loaded is None or not loaded["slides"]:
                 s["song"], s["index"] = None, None

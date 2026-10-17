@@ -1,11 +1,13 @@
 import os
 import tempfile
+from unittest import mock
 
+from django.core.files.storage import InMemoryStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
-from . import live
+from . import live, media
 from .models import Media, Setlist, Song
 from .parsing import format_for_slides, parse_slides
 
@@ -259,6 +261,42 @@ class MediaTests(TestCase):
         self.assertEqual(live.apply({"action": "media_restart"})["mediaEpoch"], before + 1)
 
 
+@override_settings(
+    MEDIA_ROOT=tempfile.mkdtemp(prefix="np-media-test-"),
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+)
+class RemoteStorageTests(TestCase):
+    """A storage that isn't the local media folder, like Supabase: a finished upload is sent to it."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def chunked(self, name, data):
+        upload_id = self.client.post("/api/media/uploads/").json()["id"]
+        url = f"/api/media/uploads/{upload_id}/"
+        self.client.put(f"{url}?offset=0", data, content_type="application/octet-stream")
+        return upload_id, self.client.post(f"{url}finish/", {"name": name}, format="json")
+
+    def test_finished_upload_goes_to_storage(self):
+        upload_id, res = self.chunked("Loop.mp4", b"hello world")
+        self.assertEqual(res.status_code, 201)
+        item = Media.objects.get(pk=res.json()["id"])
+        with item.file.open("rb") as f:
+            self.assertEqual(f.read(), b"hello world")
+        self.assertFalse(os.path.exists(media.part_path(upload_id)))  # the local copy is gone
+
+    def test_storage_failure_is_reported(self):
+        with mock.patch.object(InMemoryStorage, "save", side_effect=OSError("bucket is full")):
+            upload_id, res = self.chunked("bg.png", b"x")
+        self.assertEqual(res.status_code, 502)
+        self.assertIn("bucket is full", res.json()["detail"])
+        self.assertFalse(Media.objects.exists())
+        self.assertFalse(os.path.exists(media.part_path(upload_id)))
+
+
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="np-media-test-"))
 class ServeMediaTests(TransactionTestCase):
     def setUp(self):
@@ -346,22 +384,35 @@ class SongBackgroundTests(TestCase):
         self.client = APIClient()
         self.a = Song.objects.create(title="A", lyrics="one\n\ntwo")
         self.b = Song.objects.create(title="B", lyrics="three")
+        # Start on B: the live state outlives each test, and ids are reused, so an earlier test
+        # may have left a song with A's id on screen and going to A wouldn't count as switching.
+        live.apply({"action": "goto", "song_id": self.b.id})
         live.apply({"action": "look", "look": {"background": "black", "dim": 0}})
 
-    def test_saved_background_goes_live_with_its_song(self):
+    def test_saved_look_goes_live_with_its_song(self):
         res = self.client.patch(f"/api/songs/{self.a.id}/", {"background": {
-            "background": "custom", "custom": {"type": "solid", "from": "#123456"}, "dim": 0.2, "fontSize": 99,
+            "background": "custom", "custom": {"type": "solid", "from": "#123456"}, "dim": 0.2,
+            "fontSize": 99, "textColor": "#FFEE00", "fontWeight": 800, "align": "left", "mediaPaused": True,
         }}, format="json")
         self.assertEqual(res.status_code, 200)
-        self.assertNotIn("fontSize", res.data["background"])  # only background keys are kept
+        saved = res.data["background"]
+        self.assertEqual((saved["fontSize"], saved["textColor"], saved["align"]), (20, "#ffee00", "left"))  # cleaned
+        self.assertNotIn("mediaPaused", saved)  # pausing a video is not part of a song's look
         s = live.apply({"action": "goto", "song_id": self.a.id, "index": 0})
         self.assertEqual((s["look"]["background"], s["look"]["custom"]["from"], s["look"]["dim"]), ("custom", "#123456", 0.2))
+        self.assertEqual((s["look"]["textColor"], s["look"]["fontWeight"], s["look"]["align"]), ("#ffee00", 800, "left"))
         # Changing it by hand while the song is up sticks until the song is started again.
         live.apply({"action": "look", "look": {"background": "forest"}})
         self.assertEqual(live.apply({"action": "next"})["look"]["background"], "forest")
         # A song without a saved background leaves the current one alone.
         self.assertEqual(live.apply({"action": "goto", "song_id": self.b.id})["look"]["background"], "forest")
         self.assertEqual(live.apply({"action": "cue", "song_id": self.a.id})["look"]["background"], "custom")
+
+    def test_look_saved_with_background_only_still_works(self):
+        Song.objects.filter(pk=self.a.id).update(background={"background": "ocean", "dim": 0.1})
+        live.apply({"action": "look", "look": {"textColor": "#00ff00"}})
+        s = live.apply({"action": "goto", "song_id": self.a.id, "index": 0})
+        self.assertEqual((s["look"]["background"], s["look"]["textColor"]), ("ocean", "#00ff00"))
 
     def test_clear_saved_background(self):
         self.client.patch(f"/api/songs/{self.a.id}/", {"background": {"background": "ocean"}}, format="json")

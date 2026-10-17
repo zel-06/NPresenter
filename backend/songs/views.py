@@ -176,7 +176,10 @@ def upload_finish(request, upload_id):
         os.remove(path)
         return JsonResponse({"detail": f"{name} is not an image, video or font file."}, status=400)
     item = Media(name=name, kind=kind, content_type=content_type, size=os.path.getsize(path))
-    item.file.name = media.store_part(path, item, name)
+    try:
+        item.file.name = media.store_part(path, item, name)
+    except media.StorageError as e:
+        return JsonResponse({"detail": f"{name} could not be saved to storage: {e}"}, status=502)
     item.save()
     return JsonResponse(MediaSerializer(item).data, status=201)
 

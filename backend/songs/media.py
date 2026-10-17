@@ -1,8 +1,10 @@
 """Uploaded media: receiving files in chunks, deciding what they are, and serving them back.
 
-There is no size limit. Browsers send a file in pieces that are appended to a ".part" file
-on disk, so even a multi-gigabyte video never has to fit in memory or in one request.
-Files are served with byte ranges (so videos can seek and loop) and streamed in chunks.
+There is no size limit here. Browsers send a file in pieces that are appended to a ".part" file
+on disk, so even a multi-gigabyte video never has to fit in memory or in one request. A finished
+file goes to the media folder, or to Supabase Storage when that is set up (see settings.STORAGES).
+Files in the media folder are served with byte ranges (so videos can seek and loop) and streamed
+in chunks; files in Supabase are served by Supabase.
 """
 import asyncio
 import mimetypes
@@ -14,6 +16,8 @@ from pathlib import PurePath
 
 from django.conf import settings
 from django.core.exceptions import SuspiciousFileOperation
+from django.core.files import File
+from django.core.files.storage import FileSystemStorage
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.utils._os import safe_join
 
@@ -93,10 +97,24 @@ def append_chunk(path, stream):
     return os.path.getsize(path)
 
 
+class StorageError(Exception):
+    """A finished upload could not be saved to Supabase Storage."""
+
+
 def store_part(path, item, name):
     """Move a finished upload to its final place; returns the storage name for item.file."""
     storage = item.file.storage
     target = storage.get_available_name(item.file.field.generate_filename(item, name))
+    if not isinstance(storage, FileSystemStorage):  # Supabase Storage: send it, drop the local copy
+        try:
+            with open(path, "rb") as f:
+                upload = File(f, name=name)
+                upload.content_type = item.content_type or content_type_for(name)
+                return storage.save(target, upload)
+        except Exception as e:  # boto3 raises several kinds; all mean the same to the user
+            raise StorageError(str(e)) from e
+        finally:
+            os.remove(path)
     dest = storage.path(target)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     os.replace(path, dest)

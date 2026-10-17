@@ -79,10 +79,11 @@ only; it is not added to the song library, and removing it from the service dele
 - **Background**: pick a preset, or the droplet swatch for your own colour. Choose Solid, Gradient or Glow,
   set the colours with the colour pickers (and the angle for gradients), or start from a preset such as
   *Logo green*. **Darken** puts a black layer over any background so white lyrics stay readable.
-- **Song backgrounds**: the bar above the backgrounds saves the current background to a song with
-  **Save to song** (or **Update** after a change, **Forget** to remove it). It works on the live song, or on the
-  open song when nothing is live. When that song goes on screen, its saved background comes back by itself.
-  Slide thumbnails and *Up next* show each song with its saved background.
+- **Song look**: **Save to song** saves the whole look to a song: the background colour or gradient, the
+  picture or video (with Fill/Fit, loop, sound and Darken), and the text style (font, size, weight, italic,
+  capitals, colour, alignment, effect, spacing and position). Press **Update** after a change, or **Forget** to
+  remove it. It works on the live song, or on the open song when nothing is live. When that song goes on screen,
+  its look comes back by itself. Slide thumbnails and *Up next* show each song with its saved look.
 - **Pictures & videos**: press **Upload** (or drag files onto the box) to add your own background images and
   videos. There is no size limit: files are sent in pieces with a progress bar, and are kept in
   `backend/media/`. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
@@ -117,7 +118,7 @@ window, the stage display and every phone stay in sync.
 
 Anything that is hard to undo asks first in a pop-up: deleting a song or service, removing a service item,
 closing the song or scripture editor with unsaved changes, importing a library, resetting the text style,
-and saving or forgetting a song background. On a phone, loading a song or scripture, switching the service,
+and saving or forgetting a song look. On a phone, loading a song or scripture, switching the service,
 and Clear / Black / Logo ask too. Small notices (such as *Added to the service*) appear at the bottom for a
 few seconds.
 

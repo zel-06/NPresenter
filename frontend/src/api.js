@@ -38,8 +38,8 @@ export const api = {
   updateSetlist: (id, data) => request(`/setlists/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteSetlist: (id) => request(`/setlists/${id}/`, { method: 'DELETE' }),
   addSetlistItem: (id, item) => request(`/setlists/${id}/items/`, { method: 'POST', body: JSON.stringify(item) }),
-  saveSongBackground: (id, background) =>
-    request(`/songs/${id}/`, { method: 'PATCH', body: JSON.stringify({ background }) }),
+  // A song's saved look is kept in its `background` field (named for when it held only that).
+  saveSongLook: (id, look) => request(`/songs/${id}/`, { method: 'PATCH', body: JSON.stringify({ background: look }) }),
   listMedia: () => request('/media/'),
   deleteMedia: (id) => request(`/media/${id}/`, { method: 'DELETE' }),
   uploadMedia: (file, onProgress) => upload(file, onProgress),

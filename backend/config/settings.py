@@ -11,7 +11,9 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dj_database_url
 from dotenv import load_dotenv
@@ -19,6 +21,9 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
+
+# The tests always use a throwaway SQLite database and local files, never Supabase.
+TESTING = len(sys.argv) > 1 and sys.argv[1] == 'test'
 
 
 # SECURITY WARNING: keep the secret key used in production secret!
@@ -84,7 +89,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 # Postgres (Supabase) when DATABASE_URL is set, as on Render; otherwise the local SQLite file.
-DATABASE_URL = os.environ.get('DATABASE_URL')
+DATABASE_URL = None if TESTING else os.environ.get('DATABASE_URL')
 if DATABASE_URL:
     DATABASES = {'default': dj_database_url.parse(DATABASE_URL, conn_max_age=0)}
     # Supabase's transaction pooler (port 6543) hands each transaction to whichever server
@@ -159,6 +164,36 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024  # library backups can be a few M
 MEDIA_URL = '/media/'
 MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT') or BASE_DIR / 'media')
 DATA_UPLOAD_MAX_NUMBER_FILES = None
+
+# Supabase Storage, when its S3 keys are set (as on Render): finished uploads go to a public
+# bucket and are served straight from Supabase. Otherwise they stay in MEDIA_ROOT. Unfinished
+# uploads are always assembled in MEDIA_ROOT/uploads first.
+SUPABASE_S3_ENDPOINT = None if TESTING else os.environ.get('SUPABASE_S3_ENDPOINT')
+if SUPABASE_S3_ENDPOINT and os.environ.get('SUPABASE_S3_ACCESS_KEY_ID'):
+    _bucket = os.environ.get('SUPABASE_STORAGE_BUCKET', 'media')
+    # https://<ref>.storage.supabase.co/storage/v1/s3 -> public files at
+    # https://<ref>.supabase.co/storage/v1/object/public/<bucket>/<name>
+    _project = urlsplit(SUPABASE_S3_ENDPOINT).hostname.split('.')[0]
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.s3.S3Storage',
+            'OPTIONS': {
+                'bucket_name': _bucket,
+                'endpoint_url': SUPABASE_S3_ENDPOINT,
+                'region_name': os.environ.get('SUPABASE_S3_REGION', ''),
+                'access_key': os.environ.get('SUPABASE_S3_ACCESS_KEY_ID', ''),
+                'secret_key': os.environ.get('SUPABASE_S3_SECRET_ACCESS_KEY', ''),
+                'addressing_style': 'path',
+                'signature_version': 's3v4',
+                'custom_domain': f'{_project}.supabase.co/storage/v1/object/public/{_bucket}',
+                'querystring_auth': False,
+                # Names start with a random prefix, so they never clash.
+                'file_overwrite': True,
+                'object_parameters': {'CacheControl': 'public, max-age=31536000, immutable'},
+            },
+        },
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
 
 
 ASGI_APPLICATION = 'config.asgi.application'

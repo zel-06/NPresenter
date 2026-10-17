@@ -20,9 +20,9 @@ class SongSerializer(serializers.ModelSerializer):
     def validate_background(self, value):
         if value is None:
             return None
-        cleaned = live.clean_background(value)
+        cleaned = live.clean_song_look(value)
         if cleaned is None:
-            raise serializers.ValidationError("That background can't be saved (was its picture or video deleted?).")
+            raise serializers.ValidationError("That look can't be saved (was its picture or video deleted?).")
         return cleaned
 
 
