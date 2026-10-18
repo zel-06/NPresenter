@@ -297,6 +297,35 @@ class RemoteStorageTests(TestCase):
         self.assertFalse(os.path.exists(media.part_path(upload_id)))
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="np-media-test-"), MEDIA_MAX_UPLOAD_MB=1)
+class UploadLimitTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_too_big_is_refused_before_sending(self):
+        res = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 3 * 1024 * 1024}, format="json")
+        self.assertEqual(res.status_code, 413)
+        self.assertIn("Loop.mp4 is 3 MB", res.json()["detail"])
+        ok = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 1000}, format="json")
+        self.assertEqual(ok.status_code, 201)
+
+    def test_too_big_is_refused_while_sending(self):
+        upload_id = self.client.post("/api/media/uploads/").json()["id"]  # size not given
+        res = self.client.put(f"/api/media/uploads/{upload_id}/?offset=0", b"x" * (1024 * 1024 + 1), content_type="application/octet-stream")
+        self.assertEqual(res.status_code, 413)
+        self.assertFalse(os.path.exists(media.part_path(upload_id)))
+        res = self.client.post("/api/media/", {"file": SimpleUploadedFile("big.png", b"x" * (1024 * 1024 + 1))})
+        self.assertEqual(res.status_code, 413)
+        self.assertFalse(Media.objects.exists())
+
+    @override_settings(UPLOADS_DISABLED=True)
+    def test_uploads_off_where_files_would_be_lost(self):
+        res = self.client.post("/api/media/uploads/", {"name": "bg.png", "size": 10}, format="json")
+        self.assertEqual(res.status_code, 503)
+        self.assertIn("Supabase Storage", res.json()["detail"])
+        self.assertEqual(self.client.post("/api/media/", {"file": SimpleUploadedFile("bg.png", b"x")}).status_code, 503)
+
+
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="np-media-test-"))
 class ServeMediaTests(TransactionTestCase):
     def setUp(self):

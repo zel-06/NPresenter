@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { BACKGROUNDS, CUSTOM_DEFAULT, CUSTOM_PRESETS, customCss } from './backgrounds'
 import { useConfirm } from './dialog'
 import { Icon } from './icons'
-import { sizeText } from './media'
+import { MAX_UPLOAD_MB, sizeText } from './media'
 
 const TYPES = [
   ['solid', 'Solid'],
@@ -232,9 +232,12 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
       {!items.length && !media.uploads.length && (
         <p className="media-bg__empty">
           <Icon name="image" size={18} />
-          Drop pictures or videos here, or press Upload. Any size.
+          Drop pictures or videos here, or press Upload.
         </p>
       )}
+      <p className="media-bg__limit">
+        Up to {MAX_UPLOAD_MB} MB per file. Larger files are not accepted and won't be uploaded.
+      </p>
 
       {current && (
         <div className="media-ctl">

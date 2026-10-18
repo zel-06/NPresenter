@@ -85,8 +85,11 @@ only; it is not added to the song library, and removing it from the service dele
   remove it. It works on the live song, or on the open song when nothing is live. When that song goes on screen,
   its look comes back by itself. Slide thumbnails and *Up next* show each song with its saved look.
 - **Pictures & videos**: press **Upload** (or drag files onto the box) to add your own background images and
-  videos. There is no size limit: files are sent in pieces with a progress bar, and are kept in
-  `backend/media/`. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
+  videos. Each file can be at most **50 MB** (Supabase's free plan); larger files are not accepted and are not
+  uploaded, so export background videos at 720p or as shorter loops. Files are sent in pieces with a progress
+  bar. With Supabase Storage set up (as on Render) they go to the `media` bucket; otherwise they are kept in
+  `backend/media/`. On Render, uploads are refused until Supabase Storage is set up, because Render's own disk is
+  wiped on every restart. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
   sound on (sound plays on the output window only; if the browser blocks it, click the output once).
   **Fill** covers the whole screen, **Fit** shows the whole picture.
 - **Text**: pick a font from the list (Windows fonts, **All fonts on this PC** in Chrome/Edge, or
@@ -99,13 +102,13 @@ only; it is not added to the song library, and removing it from the service dele
 Click **Remote** in the operator screen and scan the QR code with a phone on the same Wi-Fi.
 
 - **Screen buttons**: the bar under the header has a clock and **Clear**, **Black** and **Logo**, the same as
-  on the operator screen. Turning one on asks first, so a mis-tap can't blank the screen; turning it off doesn't.
+  on the operator screen. Pressing Black or Logo again turns it off.
 - **Slides**: tap Prev / Next, swipe the preview, or tap a slide in the list. **Prev song / Next song**
   step through the service plan.
 - **Songs**: pick a song or scripture from the service plan (or switch to another service), or search
   **All songs**. In the service plan, **+ Song** opens the library to add songs (tick several to add them
   together) and **Scripture** adds a passage. In All songs, **+** on a row adds that song to the service, and
-  **New** writes a new song and then offers to add it to the service.
+  **New** writes a new song and adds it to the library and the service.
 
 Choosing a song *loads* it with the screen cleared; tap Next or a slide to show the lyrics. The operator
 screen follows along. The chosen service is shared by the operator and every phone.
@@ -118,8 +121,8 @@ window, the stage display and every phone stay in sync.
 
 Anything that is hard to undo asks first in a pop-up: deleting a song or service, removing a service item,
 closing the song or scripture editor with unsaved changes, importing a library, resetting the text style,
-and saving or forgetting a song look. On a phone, loading a song or scripture, switching the service,
-and Clear / Black / Logo ask too. Small notices (such as *Added to the service*) appear at the bottom for a
+and saving or forgetting a song look. The phone remote doesn't ask: every button acts straight away (only
+closing the song or scripture editor with unsaved typing asks first). Small notices (such as *Added to the service*) appear at the bottom for a
 few seconds.
 
 ## Songs from online

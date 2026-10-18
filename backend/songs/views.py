@@ -109,6 +109,9 @@ class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         upload = request.FILES.get("file")
         if upload is None:
             return Response({"detail": "No file was sent."}, status=status.HTTP_400_BAD_REQUEST)
+        problem = media.upload_problem(upload.name, upload.size)
+        if problem:
+            return Response({"detail": problem[1]}, status=problem[0])
         kind = media.classify(upload.name, upload.content_type)
         if kind is None:
             return Response(
@@ -139,6 +142,15 @@ EXPIRED = "This upload has expired. Please upload the file again."
 @csrf_exempt
 @require_POST
 def upload_start(request):
+    # The browser says what is coming, so a file that can't be kept is refused before it is sent.
+    try:
+        data = json.loads(request.body or b"{}")
+    except ValueError:
+        data = {}
+    size = data.get("size") if isinstance(data.get("size"), int) else None
+    problem = media.upload_problem(str(data.get("name") or "This file")[:255], size)
+    if problem:
+        return JsonResponse({"detail": problem[1]}, status=problem[0])
     return JsonResponse({"id": media.start_upload()}, status=201)
 
 
@@ -156,7 +168,12 @@ def upload_chunk(request, upload_id):
     if offset != size:
         # A piece was lost or sent twice; the browser carries on from `size`.
         return JsonResponse({"detail": "Out of order.", "size": size}, status=409)
-    return JsonResponse({"size": media.append_chunk(path, request)})
+    size = media.append_chunk(path, request)
+    problem = media.upload_problem("This file", size)  # in case the browser didn't say its size
+    if problem:
+        os.remove(path)
+        return JsonResponse({"detail": problem[1]}, status=problem[0])
+    return JsonResponse({"size": size})
 
 
 @csrf_exempt

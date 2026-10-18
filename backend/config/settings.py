@@ -169,7 +169,8 @@ DATA_UPLOAD_MAX_NUMBER_FILES = None
 # bucket and are served straight from Supabase. Otherwise they stay in MEDIA_ROOT. Unfinished
 # uploads are always assembled in MEDIA_ROOT/uploads first.
 SUPABASE_S3_ENDPOINT = None if TESTING else os.environ.get('SUPABASE_S3_ENDPOINT')
-if SUPABASE_S3_ENDPOINT and os.environ.get('SUPABASE_S3_ACCESS_KEY_ID'):
+USE_SUPABASE_STORAGE = bool(SUPABASE_S3_ENDPOINT and os.environ.get('SUPABASE_S3_ACCESS_KEY_ID'))
+if USE_SUPABASE_STORAGE:
     _bucket = os.environ.get('SUPABASE_STORAGE_BUCKET', 'media')
     # https://<ref>.storage.supabase.co/storage/v1/s3 -> public files at
     # https://<ref>.supabase.co/storage/v1/object/public/<bucket>/<name>
@@ -194,6 +195,13 @@ if SUPABASE_S3_ENDPOINT and os.environ.get('SUPABASE_S3_ACCESS_KEY_ID'):
         },
         'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
     }
+
+# Render's disk is wiped on every restart and deploy, so uploads kept there would vanish:
+# refuse them on Render until Supabase Storage is set up. (Render sets RENDER=true.)
+UPLOADS_DISABLED = not TESTING and bool(os.environ.get('RENDER')) and not USE_SUPABASE_STORAGE
+# Largest upload, in MB: Supabase's free plan takes files up to 50 MB. On a paid plan, raise the
+# bucket's limit, set MEDIA_MAX_UPLOAD_MB to match, and change MAX_UPLOAD_MB in frontend/src/media.js.
+MEDIA_MAX_UPLOAD_MB = int(os.environ.get('MEDIA_MAX_UPLOAD_MB') or 50)
 
 
 ASGI_APPLICATION = 'config.asgi.application'

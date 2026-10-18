@@ -58,6 +58,18 @@ def classify(name, content_type=""):
 
 # ---------- chunked uploads ----------
 
+def upload_problem(name, size):
+    """(status, message) when a file can't be uploaded, else None. size may be unknown (None)."""
+    if settings.UPLOADS_DISABLED:
+        return 503, ("Uploads are off on this server until Supabase Storage is set up "
+                     "(the SUPABASE_S3_... settings), because files kept here are lost on every restart.")
+    limit = settings.MEDIA_MAX_UPLOAD_MB
+    if limit and size is not None and size > limit * 1024 * 1024:
+        return 413, (f"{name} is {size / 1024 / 1024:.0f} MB, but files can be at most {limit} MB. "
+                     "Make it smaller (for example, export the video at 720p) and upload it again.")
+    return None
+
+
 def _part_dir():
     return os.path.join(settings.MEDIA_ROOT, PART_DIR)
 

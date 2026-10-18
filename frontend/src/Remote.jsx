@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { APP_NAME } from './brand'
 import { timeText, useClock } from './clock'
-import { useConfirm, useNotify } from './dialog'
+import { useNotify } from './dialog'
 import Footer from './Footer'
 import { BrandMark, Icon } from './icons'
 import ScriptureEditor from './ScriptureEditor'
@@ -19,20 +19,19 @@ const MODE_NOTE = {
   message: 'A message is on screen.',
 }
 
-// What each screen button does, and the question asked before turning it on from a phone.
 const SCREEN_ACTIONS = {
-  clear: { label: 'Clear', icon: 'hide', ask: 'Clear the lyrics from the screen?', okLabel: 'Clear' },
-  black: { label: 'Black', icon: 'black', ask: 'Make the screen black?', okLabel: 'Black screen' },
-  logo: { label: 'Logo', icon: 'logo', ask: 'Show the church logo?', okLabel: 'Show logo' },
+  clear: { label: 'Clear', icon: 'hide' },
+  black: { label: 'Black', icon: 'black' },
+  logo: { label: 'Logo', icon: 'logo' },
 }
 
 // Phone remote: changes slides, controls the screen, and switches or adds songs and scriptures.
+// Every button acts straight away, with no "are you sure?" pop-ups.
 export default function Remote() {
   const { state, send, connected } = useLive()
   const [view, setView] = useState('slides') // 'slides' | 'songs'
   const [modal, setModal] = useState(null) // null | 'song' | 'scripture' | 'add-songs'
   const now = useClock()
-  const confirm = useConfirm()
   const notify = useNotify()
   const slide = liveSlide(state)
   const slides = state.song?.slides ?? []
@@ -53,35 +52,19 @@ export default function Remote() {
     send(msg)
   }
 
-  // Turning Clear / Black / Logo on asks first (a phone is easy to mis-tap); turning off doesn't.
-  const screen = async (action) => {
-    const turningOff = state.mode === action && action !== 'clear'
+  // Clear / Black / Logo; pressing Black or Logo again turns it off.
+  const screen = (action) => {
     if (state.mode === 'clear' && action === 'clear') return
-    const info = SCREEN_ACTIONS[action]
-    if (!turningOff && !(await confirm({ title: info.ask, confirmLabel: info.okLabel }))) return
     go({ action })
   }
 
   // Load a song or scripture with the screen cleared; Next or a slide tap then shows it.
-  const cue = async (item) => {
-    const ok = await confirm({
-      title: `Load “${item.title}”?`,
-      message: 'The lyrics on screen are cleared. Then tap Next or a slide to show it.',
-      confirmLabel: 'Load',
-    })
-    if (!ok) return
+  const cue = (item) => {
     go({ action: 'cue', ...itemTarget(item) })
     setView('slides')
   }
 
-  const selectService = async (id, name) => {
-    const ok = await confirm({
-      title: `Switch to “${name}”?`,
-      message: 'The operator computer switches to this service too.',
-      confirmLabel: 'Switch',
-    })
-    if (ok) go({ action: 'service', id })
-  }
+  const selectService = (id) => go({ action: 'service', id })
 
   const addToService = async (song) => {
     try {
@@ -92,20 +75,12 @@ export default function Remote() {
     }
   }
 
+  // A song written on the phone goes into the library and straight into the service.
   const saveNewSong = async (data) => {
     const saved = await api.createSong(data) // errors are shown in the editor
     setModal(null)
-    notify(`Added “${saved.title}” to the library`)
-    if (
-      service &&
-      (await confirm({
-        title: `Add “${saved.title}” to ${service.name}?`,
-        confirmLabel: 'Add to service',
-        cancelLabel: 'Not now',
-      }))
-    ) {
-      await addToService(saved)
-    }
+    if (service) await addToService(saved)
+    else notify(`Added “${saved.title}” to the library`)
   }
 
   const saveScripture = async ({ title, text }) => {
@@ -113,11 +88,6 @@ export default function Remote() {
       const setlist = await api.addSetlistItem(service.id, { kind: 'scripture', title, text })
       setModal(null)
       notify(`Added ${title} to ${setlist.name}`)
-      const item = setlist.items[setlist.items.length - 1]
-      if (await confirm({ title: `Load ${title} now?`, confirmLabel: 'Load', cancelLabel: 'Later' })) {
-        go({ action: 'cue', item_id: item.id })
-        setView('slides')
-      }
       return true
     } catch (e) {
       notify(e.message, 'error')
@@ -270,7 +240,7 @@ export default function Remote() {
 
       {modal === 'song' && <SongEditor song={null} onSave={saveNewSong} onClose={() => setModal(null)} />}
       {/* The live service update refreshes the list, so nothing to reload after adding. */}
-      {modal === 'add-songs' && service && <SongPicker service={service} onClose={() => setModal(null)} />}
+      {modal === 'add-songs' && service && <SongPicker service={service} askBeforeDuplicate={false} onClose={() => setModal(null)} />}
       {modal === 'scripture' && service && (
         <ScriptureEditor serviceName={service.name} onSave={saveScripture} onClose={() => setModal(null)} />
       )}
@@ -354,7 +324,7 @@ function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong,
               value={state.service?.id ?? ''}
               onChange={(e) => {
                 const picked = setlists.find((s) => s.id === Number(e.target.value))
-                if (picked) onSelectService(picked.id, picked.name)
+                if (picked) onSelectService(picked.id)
               }}
               disabled={!setlists.length}
               aria-label="Service"

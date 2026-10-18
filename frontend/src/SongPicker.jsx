@@ -5,7 +5,8 @@ import { Icon } from './icons'
 
 // Choose songs from the library to add to a service. Tap a song to add it straight away, or
 // tick several and add them together. Used by the operator and the phone remote.
-export default function SongPicker({ service, onAdded, onClose }) {
+// askBeforeDuplicate: ask before adding a song that is already in the service (off on the remote).
+export default function SongPicker({ service, onAdded, onClose, askBeforeDuplicate = true }) {
   const [query, setQuery] = useState('')
   const [songs, setSongs] = useState(null)
   const [error, setError] = useState('')
@@ -57,6 +58,7 @@ export default function SongPicker({ service, onAdded, onClose }) {
     if (busy) return
     if (picked.length) return toggle(song)
     if (
+      askBeforeDuplicate &&
       inService.has(song.id) &&
       !(await confirm({ title: `“${song.title}” is already in ${service.name}`, message: 'Add it again?', confirmLabel: 'Add again' }))
     ) {

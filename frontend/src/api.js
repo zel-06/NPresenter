@@ -51,7 +51,11 @@ const PIECE = 8 * 1024 * 1024
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function upload(file, onProgress) {
-  const { id } = await request('/media/uploads/', { method: 'POST' })
+  // Name and size first, so the server can refuse a file it can't keep before it is sent.
+  const { id } = await request('/media/uploads/', {
+    method: 'POST',
+    body: JSON.stringify({ name: file.name, size: file.size }),
+  })
   let offset = 0
   onProgress?.(0)
   while (offset < file.size) {

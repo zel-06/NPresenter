@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 
+// Largest picture, video or font, in MB (Supabase's free plan). The server checks it too
+// (MEDIA_MAX_UPLOAD_MB); this just saves sending a file that would be refused.
+export const MAX_UPLOAD_MB = 50
+
 // Uploaded backgrounds (images, videos) and fonts, shared by the background and text panels.
 export function useMedia(notify) {
   const [items, setItems] = useState([])
@@ -18,6 +22,10 @@ export function useMedia(notify) {
     async (files) => {
       const done = []
       for (const file of files) {
+        if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+          notify(`${file.name} is ${sizeText(file.size)}, but files can be at most ${MAX_UPLOAD_MB} MB. Make it smaller (for example, export the video at 720p) and upload it again.`, 'error')
+          continue
+        }
         const id = `${Date.now()}-${Math.random()}`
         setUploads((list) => [...list, { id, name: file.name, progress: 0 }])
         try {

@@ -11,7 +11,8 @@ export default function DialogProvider({ children }) {
 
   useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(null), 2800)
+    // Errors stay up longer: they often say what to do next.
+    const t = setTimeout(() => setToast(null), toast.kind === 'error' ? 8000 : 2800)
     return () => clearTimeout(t)
   }, [toast])
 
