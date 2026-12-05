@@ -1,8 +1,8 @@
 """Uploaded media: receiving files in chunks, deciding what they are, and serving them back.
 
-Browsers send a file in pieces that are appended to a ".part" file on disk, up to the
-configured per-file limit. A finished
-file goes to the media folder, or to Supabase Storage when that is set up (see settings.STORAGES).
+Browsers send small files in one request. On hosts with writable local storage, larger files
+are sent in pieces that are appended to a ".part" file on disk. Finished files go to the media
+folder, or to Supabase Storage when that is set up (see settings.STORAGES).
 Files in the media folder are served with byte ranges (so videos can seek and loop) and streamed
 in chunks; files in Supabase are served by Supabase.
 """
@@ -22,6 +22,7 @@ from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.utils._os import safe_join
 
 CHUNK = 1024 * 1024
+DIRECT_UPLOAD_MB = 4  # Leaves room for multipart headers under Vercel's default 4.5 MB request cap.
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 PART_DIR = "uploads"
@@ -56,18 +57,23 @@ def classify(name, content_type=""):
     return None
 
 
-# ---------- chunked uploads ----------
+def upload_limit_mb():
+    configured = settings.MEDIA_MAX_UPLOAD_MB or None
+    if settings.VERCEL_DEPLOYMENT:
+        return min(configured or DIRECT_UPLOAD_MB, DIRECT_UPLOAD_MB)
+    return configured
 
 def upload_problem(name, size):
     """(status, message) when a file can't be uploaded, else None. size may be unknown (None)."""
     if settings.UPLOADS_DISABLED:
-        return 503, ("Uploads are off on this server until Supabase Storage is set up "
-                     "(the SUPABASE_S3_... settings), because files kept here are lost on every restart.")
-    limit = settings.MEDIA_MAX_UPLOAD_MB
+        return 503, "Uploads are unavailable on this host until Supabase Storage is set up."
+    limit = upload_limit_mb()
     if limit and size is not None and size > limit * 1024 * 1024:
         return 413, f"“{name}” exceeds the {limit} MB upload limit."
     return None
 
+
+# ---------- chunked uploads ----------
 
 def _part_dir():
     return os.path.join(settings.MEDIA_ROOT, PART_DIR)

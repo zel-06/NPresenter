@@ -83,11 +83,15 @@ def scripture_slides(reference, text):
     return slides
 
 
-def text_slides(kind, title, text):
+def text_slides(kind, title, text, points_on_one_slide=False):
     if kind == "scripture":
         return scripture_slides(title, text)
 
-    points = (chunk for line in text.splitlines() if line.strip() for chunk in _split_long(line.strip()))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if points_on_one_slide:
+        points = ["\n".join(lines)] if lines else []
+    else:
+        points = [chunk for line in lines for chunk in _split_long(line)]
     return [
         {"index": index, "label": title, "group": "points", "text": point}
         for index, point in enumerate(points)

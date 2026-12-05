@@ -3,6 +3,7 @@ import logging
 import os
 import socket
 
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.db.models import Q
 from django.http import JsonResponse
@@ -133,6 +134,7 @@ class SetlistViewSet(viewsets.ModelViewSet):
         item = SetlistItem.objects.create(
             setlist=setlist, position=setlist.items.count(), kind=data["kind"],
             song_id=data["song"], title=data["title"], text=data["text"],
+            points_on_one_slide=data.get("points_on_one_slide", False),
         )
         self._changed(setlist.id)
         saved = SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data
@@ -140,7 +142,7 @@ class SetlistViewSet(viewsets.ModelViewSet):
 
 
 class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
-    """Background images and videos, and lyric fonts. Uploads have no size limit."""
+    """Background images and videos, and lyric fonts."""
 
     queryset = Media.objects.all()
     serializer_class = MediaSerializer
@@ -158,13 +160,18 @@ class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
                 {"detail": f"{upload.name} is not an image, video or font file."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        item = Media.objects.create(
+        item = Media(
             name=upload.name[:255],
             kind=kind,
-            file=upload,
             content_type=(upload.content_type or "")[:120],
             size=upload.size or 0,
         )
+        try:
+            item.file.save(upload.name, upload, save=False)
+        except (BotoCoreError, ClientError, OSError):
+            logger.exception("Could not save an uploaded media file")
+            return Response({"detail": f"“{upload.name}” could not be saved to storage. Please try again."}, status=502)
+        item.save()
         return Response(MediaSerializer(item).data, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
@@ -174,7 +181,7 @@ class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         live.apply_and_broadcast({"action": "media_removed", "id": media_id})
 
 
-# Chunked uploads: start, append pieces in order, finish. The browser uses these for every upload.
+# Chunked uploads on hosts with writable local storage: start, append pieces in order, finish.
 
 EXPIRED = "This upload has expired. Please upload the file again."
 
@@ -184,7 +191,7 @@ EXPIRED = "This upload has expired. Please upload the file again."
 @require_http_methods(["GET", "POST"])
 def upload_start(request):
     if request.method == "GET":
-        return JsonResponse({"max_upload_mb": settings.MEDIA_MAX_UPLOAD_MB or None})
+        return JsonResponse({"max_upload_mb": media.upload_limit_mb(), "direct_upload_mb": media.DIRECT_UPLOAD_MB})
     # The browser says what is coming, so a file that can't be kept is refused before it is sent.
     try:
         data = json.loads(request.body or b"{}")
@@ -194,6 +201,8 @@ def upload_start(request):
     problem = media.upload_problem(str(data.get("name") or "This file")[:255], size)
     if problem:
         return JsonResponse({"detail": problem[1]}, status=problem[0])
+    if settings.VERCEL_DEPLOYMENT:
+        return JsonResponse({"detail": "Reload the page to upload the file in a single request."}, status=400)
     try:
         upload_id = media.start_upload()
     except OSError:
@@ -282,7 +291,9 @@ def format_lyrics(request):
     if kind in TEXT_KIND_VALUES:
         title = str(request.data.get("title") or "").strip()[:200]
         text = str(request.data.get("text") or "").strip()[:20000]
-        return Response({"slides": text_slides(kind, title, text)})
+        return Response({
+            "slides": text_slides(kind, title, text, request.data.get("points_on_one_slide") is True),
+        })
     try:
         lines = int(request.data.get("lines_per_slide", 2))
     except (TypeError, ValueError):

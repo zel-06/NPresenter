@@ -59,6 +59,7 @@ class SetlistItem(models.Model):
     song = models.ForeignKey(Song, related_name="+", on_delete=models.CASCADE, null=True, blank=True)
     title = models.CharField(max_length=200, blank=True)
     text = models.TextField(blank=True)
+    points_on_one_slide = models.BooleanField(default=False)
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -74,6 +75,7 @@ class SavedText(models.Model):
     kind = models.CharField(max_length=10, choices=TEXT_KINDS)
     title = models.CharField(max_length=200)
     text = models.TextField(max_length=20000)
+    points_on_one_slide = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["title", "id"]

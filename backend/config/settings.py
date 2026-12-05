@@ -169,15 +169,14 @@ CORS_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
 REST_FRAMEWORK = {'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer']}
 DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024  # library backups can be a few MB
 
-# Uploaded backgrounds (images, videos) and fonts. There is no size limit: Django streams big
-# uploads to a temporary file on disk instead of holding them in memory.
+# Uploaded backgrounds (images, videos) and fonts.
 MEDIA_URL = '/media/'
 MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT') or BASE_DIR / 'media')
 DATA_UPLOAD_MAX_NUMBER_FILES = None
 
 # Supabase Storage, when its S3 keys are set (as on Render): finished uploads go to a public
-# bucket and are served straight from Supabase. Otherwise they stay in MEDIA_ROOT. Unfinished
-# uploads are always assembled in MEDIA_ROOT/uploads first.
+# bucket and are served straight from Supabase. Otherwise they stay in MEDIA_ROOT. Hosts that
+# support chunked uploads assemble those uploads in MEDIA_ROOT/uploads first.
 SUPABASE_S3_ENDPOINT = None if TESTING else os.environ.get('SUPABASE_S3_ENDPOINT')
 USE_SUPABASE_STORAGE = bool(SUPABASE_S3_ENDPOINT and os.environ.get('SUPABASE_S3_ACCESS_KEY_ID'))
 if USE_SUPABASE_STORAGE:
@@ -206,9 +205,8 @@ if USE_SUPABASE_STORAGE:
         'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
     }
 
-# Render's disk is wiped on every restart and deploy, so uploads kept there would vanish:
-# refuse them on Render until Supabase Storage is set up. (Render sets RENDER=true.)
-UPLOADS_DISABLED = not TESTING and bool(os.environ.get('RENDER')) and not USE_SUPABASE_STORAGE
+# Both deployment platforms need persistent media storage outside the application filesystem.
+UPLOADS_DISABLED = not TESTING and (VERCEL_DEPLOYMENT or bool(os.environ.get('RENDER'))) and not USE_SUPABASE_STORAGE
 # Match the per-file upload limit to the storage bucket's limit.
 MEDIA_MAX_UPLOAD_MB = int(os.environ.get('MEDIA_MAX_UPLOAD_MB') or 50)
 

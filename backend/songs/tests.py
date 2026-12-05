@@ -299,6 +299,21 @@ class RemoteStorageTests(TestCase):
             self.assertEqual(f.read(), b"hello world")
         self.assertFalse(os.path.exists(media.part_path(upload_id)))  # the local copy is gone
 
+    @override_settings(VERCEL_DEPLOYMENT=True, MEDIA_MAX_UPLOAD_MB=50, UPLOADS_DISABLED=False)
+    def test_vercel_uploads_small_files_without_staging(self):
+        self.assertEqual(self.client.get("/api/media/uploads/").json(), {"max_upload_mb": 4, "direct_upload_mb": 4})
+        with mock.patch("songs.media.start_upload", side_effect=OSError("read-only filesystem")) as stage:
+            for size in (33 * 1024, 9 * 1024):
+                with self.subTest(size=size):
+                    data = b"x" * size
+                    upload = SimpleUploadedFile(f"bg-{size}.png", data, content_type="image/png")
+                    res = self.client.post("/api/media/", {"file": upload}, format="multipart")
+                    self.assertEqual(res.status_code, 201)
+                    item = Media.objects.get(pk=res.json()["id"])
+                    with item.file.open("rb") as f:
+                        self.assertEqual(f.read(), data)
+        stage.assert_not_called()
+
     def test_storage_failure_is_reported(self):
         with mock.patch.object(InMemoryStorage, "save", side_effect=OSError("bucket is full")):
             with self.assertLogs("songs.views", level="ERROR") as logs:
@@ -318,7 +333,7 @@ class UploadLimitTests(TestCase):
 
     def test_too_big_is_refused_before_sending(self):
         limits = self.client.get("/api/media/uploads/")
-        self.assertEqual(limits.json(), {"max_upload_mb": 1})
+        self.assertEqual(limits.json(), {"max_upload_mb": 1, "direct_upload_mb": 4})
         res = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 3 * 1024 * 1024}, format="json")
         self.assertEqual(res.status_code, 413)
         self.assertIn("“Loop.mp4” exceeds the 1 MB upload limit", res.json()["detail"])
@@ -467,6 +482,30 @@ class ScriptureTests(TestCase):
 
 @override_settings(LIVE_STATE_SHARED=True)
 class SavedTextTests(TestCase):
+    def test_key_points_layout_is_preserved_in_preview_saved_text_and_service(self):
+        client = APIClient()
+        service = Setlist.objects.create(name="Sunday")
+        points = "1. Listen first\n2. Ask questions\n3. Put it into practice"
+        data = {"kind": "points", "title": "Sunday message", "text": points, "points_on_one_slide": True}
+        slides = client.post("/api/format/", data, format="json").data["slides"]
+        self.assertEqual([slide["text"] for slide in slides], [points])
+
+        saved = client.post("/api/saved-text/", data, format="json").data
+        self.assertEqual(saved["slides"], slides)
+        item = client.post(f"/api/setlists/{service.id}/items/", data, format="json").data["added_item"]
+        self.assertEqual(item["slides"], slides)
+        projected = live.apply({"action": "goto", "item_id": item["id"], "item_kind": "points", "index": 0})
+        self.assertEqual(projected["song"]["slides"], slides)
+
+        legacy_item = {**data, "id": item["id"]}
+        del legacy_item["points_on_one_slide"]
+        res = client.patch(f"/api/setlists/{service.id}/", {"items": [legacy_item]}, format="json")
+        self.assertEqual(res.data["items"][0]["slides"], slides)
+        legacy_item["points_on_one_slide"] = False
+        client.patch(f"/api/setlists/{service.id}/", {"items": [legacy_item]}, format="json")
+        self.assertEqual([slide["text"] for slide in live.snapshot()["song"]["slides"]], points.splitlines())
+        self.assertEqual(client.get(f"/api/saved-text/{saved['id']}/").data["slides"], slides)
+
     def test_scripture_can_be_saved_and_presented_without_a_service(self):
         data = {"kind": "scripture", "title": "John 3:16", "text": "16 For God so loved the world."}
         res = self.client.post("/api/saved-text/", data, content_type="application/json")

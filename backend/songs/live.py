@@ -122,7 +122,7 @@ def _load_item(item_id):
     if item is None:
         return None
     return {"id": f"{item.kind}-{item.id}", "kind": item.kind, "item": item.id, "title": item.title,
-            "slides": text_slides(item.kind, item.title, item.text), "background": None}
+            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide), "background": None}
 
 
 def _load_saved_text(item_id):
@@ -130,7 +130,7 @@ def _load_saved_text(item_id):
     if item is None:
         return None
     return {"id": f"saved-text-{item.id}", "kind": item.kind, "saved_text": item.id, "title": item.title,
-            "slides": text_slides(item.kind, item.title, item.text), "background": None}
+            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide), "background": None}
 
 
 def _load_target(msg):

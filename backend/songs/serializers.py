@@ -43,17 +43,18 @@ class SavedTextSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SavedText
-        fields = ["id", "kind", "title", "text", "slides"]
+        fields = ["id", "kind", "title", "text", "points_on_one_slide", "slides"]
 
     def get_slides(self, obj):
-        return text_slides(obj.kind, obj.title, obj.text)
+        return text_slides(obj.kind, obj.title, obj.text, obj.points_on_one_slide)
 
 
 def item_data(item):
     if item.kind != "song":
         return {
             "id": item.id, "kind": item.kind, "song": None, "title": item.title, "artist": "",
-            "text": item.text, "slides": text_slides(item.kind, item.title, item.text),
+            "text": item.text, "points_on_one_slide": item.points_on_one_slide,
+            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide),
         }
     return {"id": item.id, "kind": "song", "song": item.song_id, "title": item.song.title, "artist": item.song.artist}
 
@@ -77,8 +78,11 @@ def clean_items(items):
                 message = ("A scripture needs a reference, for example John 3:16."
                            if kind == "scripture" else "Speaker key points need a title.")
                 raise serializers.ValidationError(message)
-            cleaned.append({"id": _int_or_none(raw.get("id")), "kind": kind, "song": None,
-                            "title": title, "text": str(raw.get("text") or "").strip()[:20000]})
+            entry = {"id": _int_or_none(raw.get("id")), "kind": kind, "song": None,
+                     "title": title, "text": str(raw.get("text") or "").strip()[:20000]}
+            if kind == "points" and "points_on_one_slide" in raw:
+                entry["points_on_one_slide"] = serializers.BooleanField().run_validation(raw["points_on_one_slide"])
+            cleaned.append(entry)
         else:
             song = _int_or_none(raw.get("song"))
             if song is None:
@@ -133,6 +137,10 @@ class SetlistSerializer(serializers.ModelSerializer):
             item = existing.pop(data["id"], None) or SetlistItem(setlist=setlist)
             item.position, item.kind, item.song_id = n, data["kind"], data["song"]
             item.title, item.text = data["title"], data["text"]
+            if item.kind == "points":
+                item.points_on_one_slide = data.get("points_on_one_slide", item.points_on_one_slide)
+            else:
+                item.points_on_one_slide = False
             item.save()
             keep.append(item.id)
         setlist.items.exclude(id__in=keep).delete()
