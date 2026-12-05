@@ -1,4 +1,5 @@
 {
+  "regions": ["hnd1"],
   "services": {
     "backend": { "root": "backend", "framework": "django" },
     "frontend": {

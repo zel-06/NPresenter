@@ -61,7 +61,10 @@ Storage variables from `backend/.env.example` to serve previously stored backgro
 The library API and live controls allow unauthenticated writes. Public access to the deployment
 therefore allows visitors to change the library and projected content. Live presentation state
 is shared in PostgreSQL. Committed changes are pushed to all connected screens using PostgreSQL
-notifications. With a Supabase shared pooler, the listener automatically uses session port 5432.
+notifications. Live workers reuse a small connection pool. Next, Prev and taps within the loaded
+song commit the slide change and publish it in one database statement. With a Supabase shared pooler,
+the listener automatically uses session port 5432.
+Vercel runs the backend in Tokyo (`hnd1`) to match this project's Supabase region.
 If your database uses another transaction pooler, set `DJANGO_LIVE_NOTIFY_DATABASE_URL` to the
 direct or session-mode URL for the same database. Screens also resync to recover missed updates.
 Run migrations before deploying an update that adds a table, and use

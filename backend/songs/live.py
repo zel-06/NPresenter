@@ -5,6 +5,7 @@ phone remote) sees the same thing. Single-process hosts use memory, and deployme
 with multiple workers share the same snapshot in the database.
 """
 import copy
+import json
 import re
 import threading
 
@@ -294,11 +295,58 @@ def _changed(state):
     return copy.deepcopy(state)
 
 
+def _move_shared_slide(step, target, force, index=None):
+    """Lock, advance and publish the active slide in one PostgreSQL statement."""
+    table = connection.ops.quote_name(LivePresentation._meta.db_table)
+    query = f"""
+        WITH active AS (
+            SELECT id, state, GREATEST(0, LEAST(
+                jsonb_array_length(state #> '{{song,slides}}') - 1,
+                COALESCE(%s::integer, COALESCE((state ->> 'index')::integer, -1) + %s)
+            )) AS slide_index
+            FROM {table}
+            WHERE id = %s
+              AND jsonb_array_length(state #> '{{song,slides}}') > 0
+              AND (%s::jsonb IS NULL OR state #> '{{song,id}}' = %s::jsonb)
+            FOR UPDATE
+        ), updated AS (
+            UPDATE {table} AS presentation
+            SET state = active.state || jsonb_build_object(
+                'index', active.slide_index,
+                'mode', 'live',
+                'revision', (active.state ->> 'revision')::bigint + 1
+            )
+            FROM active
+            WHERE presentation.id = active.id
+              AND (%s OR active.state ->> 'mode' IS DISTINCT FROM 'live'
+                   OR (active.state ->> 'index')::integer IS DISTINCT FROM active.slide_index)
+            RETURNING presentation.state
+        )
+        SELECT state::text, pg_notify(%s, '') FROM updated
+    """
+    target_json = json.dumps(target) if target is not None else None
+    with connection.cursor() as cursor:
+        cursor.execute(query, [index, step, PRESENTATION_ID, target_json, target_json, force, POSTGRES_CHANNEL])
+        result = cursor.fetchone()
+    return json.loads(result[0]) if result else None
+
+
 def apply(msg):
     """Apply a command and return its new snapshot, or None if it changed nothing."""
     if not settings.LIVE_STATE_SHARED:
         with _lock:
             return _apply(msg, _state)
+
+    action = msg.get("action")
+    if connection.vendor == "postgresql" and action in ("next", "prev", "goto"):
+        target = _target_id(msg)
+        if action != "goto" or target is not None:
+            switching_allowed = target is not None and action != "prev"
+            index = min(max(0, int(msg.get("index", 0))), 2**31 - 1) if action == "goto" else None
+            moved = _move_shared_slide(1 if action == "next" else -1, target, switching_allowed, index)
+            if moved is not None or not switching_allowed:
+                return moved
+            # Starting another song still loads its slides and saved design.
 
     with transaction.atomic():
         # Lock the shared row from loading it through saving the next revision.

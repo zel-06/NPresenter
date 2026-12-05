@@ -220,4 +220,7 @@ LIVE_STATE_SHARED = not TESTING and (
     VERCEL_DEPLOYMENT or os.environ.get('DJANGO_SHARED_LIVE_STATE') == '1'
 )
 LIVE_NOTIFY_DATABASE_URL = os.environ.get('DJANGO_LIVE_NOTIFY_DATABASE_URL', '')
+if LIVE_STATE_SHARED and DATABASE_URL:
+    # Keep the live worker's connections warm while returning each one after a request.
+    DATABASES['default']['OPTIONS']['pool'] = {'min_size': 1, 'max_size': 4}
 
