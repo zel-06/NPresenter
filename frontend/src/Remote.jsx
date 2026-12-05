@@ -81,11 +81,11 @@ export default function Remote() {
     else notify(`Added “${saved.title}” to the library`)
   }
 
-  const saveServiceText = async ({ kind, title, text }) => {
+  const saveServiceText = async (data) => {
     try {
-      const setlist = await api.addSetlistItem(service.id, { kind, title, text })
+      const setlist = await api.addSetlistItem(service.id, data)
       setModal(null)
-      notify(`Added ${title} to ${setlist.name}`)
+      notify(`Added ${data.title} to ${setlist.name}`)
       return true
     } catch (e) {
       notify(e.message, 'error')

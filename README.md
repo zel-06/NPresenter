@@ -71,8 +71,8 @@ Run migrations before deploying an update that adds a table, and use
 separate databases for deployment environments that should run separate presentations. On other
 hosts running multiple Django workers, set `DJANGO_SHARED_LIVE_STATE=1` with PostgreSQL.
 
-Uploads stage chunks on local disk, and an 8 MiB chunk exceeds Vercel's default 4.5 MB request
-limit. New media uploads remain unreliable on this deployment.
+Media uploads on Vercel require Supabase Storage. Files are sent in one request, with a 4 MB
+per-file cap to leave room for multipart headers under Vercel's default 4.5 MB request limit.
 
 ## Screens
 
@@ -93,8 +93,8 @@ from the service is open, **Next item** (or the **N** key) opens the next entry.
 ### Saved scripture and speaker key points
 
 In **Saved**, choose **Scripture** or **Key points** and create an entry. For scripture, type the reference and
-paste the verses. For a speaker, give the notes a title and enter one point per line. The editor previews the
-slides, and long text splits automatically. Save the entry, then tap a slide to show it or use **Add to service**
+paste the verses. For a speaker, give the notes a title and enter one point per line. Choose **All points on one
+slide** or **One point per slide** and check the preview. Save the entry, then tap a slide to show it or use **Add to service**
 to place a copy in a service plan.
 
 From **Service**, choose **Scripture** or **Key points** to prepare slides for the current service. **Save to Saved**
@@ -117,11 +117,10 @@ keeps the current tab selected.
   remove it. It works on the live song, or on the open song when nothing is live. When that song goes on screen,
   its look comes back by itself. Slide thumbnails and *Up next* show each song with its saved look.
 - **Pictures & videos**: press **Upload** (or drag files onto the box) to add your own background images and
-  videos. Each file can be at most **50 MB** (Supabase's free plan); larger files are not accepted and are not
-  uploaded, so export background videos at 720p or as shorter loops. Files are sent in pieces with a progress
-  bar. With Supabase Storage set up (as on Render) they go to the `media` bucket; otherwise they are kept in
-  `backend/media/`. On Render, uploads are refused until Supabase Storage is set up, because Render's own disk is
-  wiped on every restart. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
+  videos. The upload panel shows the per-file limit, which defaults to **50 MB** and is capped at **4 MB**
+  on Vercel. Small files are sent in one request. Hosts with writable storage accept larger files in pieces.
+  With Supabase Storage set up (required on Vercel and Render), files go to the `media` bucket. Local
+  installations without Supabase keep them in `backend/media/`. Click a picture to put it live. For videos you can pause, restart, loop, and turn the
   sound on (sound plays on the output window only; if the browser blocks it, click the output once).
   **Fill** covers the whole screen, **Fit** shows the whole picture.
 - **Text**: pick a font from the list (Windows fonts, **All fonts on this PC** in Chrome/Edge, or

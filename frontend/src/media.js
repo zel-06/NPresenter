@@ -35,9 +35,9 @@ export function useMedia(notify) {
         const id = `${Date.now()}-${Math.random()}`
         setUploads((list) => [...list, { id, name: file.name, progress: 0 }])
         try {
-          const item = await api.uploadMedia(file, (progress) =>
-            setUploads((list) => list.map((u) => (u.id === id ? { ...u, progress } : u))),
-          )
+          const onProgress = (progress) =>
+            setUploads((list) => list.map((u) => (u.id === id ? { ...u, progress } : u)))
+          const item = await api.uploadMedia(file, onProgress, uploadLimits?.direct_upload_mb)
           setItems((list) => [item, ...list])
           done.push(item)
           notify(`Uploaded ${file.name}`)

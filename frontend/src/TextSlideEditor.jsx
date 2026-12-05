@@ -6,31 +6,34 @@ import { Icon } from './icons'
 export default function TextSlideEditor({ kind, item, saveLabel, onSave, onSaveCopy, onDelete, onClose }) {
   const scripture = kind === 'scripture'
   const name = scripture ? 'scripture' : 'speaker key points'
+  const initialLayout = !scripture && (item?.points_on_one_slide ?? !item)
   const [title, setTitle] = useState(item?.title ?? '')
   const [text, setText] = useState(item?.text ?? '')
+  const [oneSlide, setOneSlide] = useState(initialLayout)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(null)
   const confirm = useConfirm()
-  const dirty = title !== (item?.title ?? '') || text !== (item?.text ?? '')
-  const currentPreview = preview?.title === title && preview.text === text ? preview : null
+  const dirty = title !== (item?.title ?? '') || text !== (item?.text ?? '') || oneSlide !== initialLayout
+  const currentPreview = preview?.title === title && preview.text === text && preview.oneSlide === oneSlide ? preview : null
 
   useEffect(() => {
     if (!text.trim()) return
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const { slides } = await api.previewText(kind, title, text, controller.signal)
-        if (!controller.signal.aborted) setPreview({ title, text, slides })
+        const data = { kind, title, text, points_on_one_slide: oneSlide }
+        const { slides } = await api.previewText(data, controller.signal)
+        if (!controller.signal.aborted) setPreview({ title, text, oneSlide, slides })
       } catch {
-        if (!controller.signal.aborted) setPreview({ title, text, error: 'Preview unavailable.' })
+        if (!controller.signal.aborted) setPreview({ title, text, oneSlide, error: 'Preview unavailable.' })
       }
     }, 250)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [kind, title, text])
+  }, [kind, title, text, oneSlide])
 
   const close = async () => {
     if (!saving && (
@@ -48,7 +51,8 @@ export default function TextSlideEditor({ kind, item, saveLabel, onSave, onSaveC
     setSaving(true)
     setError('')
     try {
-      if (!(await action({ kind, title: title.trim(), text: text.trim() }))) setSaving(false)
+      const saved = await action({ kind, title: title.trim(), text: text.trim(), points_on_one_slide: oneSlide })
+      if (!saved) setSaving(false)
     } catch (err) {
       setError(err.message)
       setSaving(false)
@@ -89,10 +93,21 @@ export default function TextSlideEditor({ kind, item, saveLabel, onSave, onSaveC
             <Icon name="x" />
           </button>
         </div>
-        <label>
-          {scripture ? 'Reference' : 'Title'}
-          <input autoFocus maxLength={200} placeholder={scripture ? 'John 3:16-17 (NIV)' : 'Sunday message'} value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
+        <div className={scripture ? undefined : 'editor__row'}>
+          <label>
+            {scripture ? 'Reference' : 'Title'}
+            <input autoFocus maxLength={200} placeholder={scripture ? 'John 3:16-17 (NIV)' : 'Sunday message'} value={title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          {!scripture && (
+            <label>
+              Slide layout
+              <select value={oneSlide ? 'together' : 'separate'} onChange={(e) => setOneSlide(e.target.value === 'together')}>
+                <option value="together">All points on one slide</option>
+                <option value="separate">One point per slide</option>
+              </select>
+            </label>
+          )}
+        </div>
         <div className="verse-editor">
           <label className="editor__lyrics">
             <span>{scripture ? 'Verses' : 'Key points'}</span>
@@ -104,7 +119,7 @@ export default function TextSlideEditor({ kind, item, saveLabel, onSave, onSaveC
             />
           </label>
           <section className="verse-preview" aria-label="Slide preview">
-            <strong>{currentPreview?.slides ? `${currentPreview.slides.length} slides` : 'Slide preview'}</strong>
+            <strong>{currentPreview?.slides ? `${currentPreview.slides.length} ${currentPreview.slides.length === 1 ? 'slide' : 'slides'}` : 'Slide preview'}</strong>
             {text.trim() && currentPreview?.slides ? (
               <ol>{currentPreview.slides.map((slide) => <li key={slide.index}>{slide.text}</li>)}</ol>
             ) : (
@@ -113,7 +128,9 @@ export default function TextSlideEditor({ kind, item, saveLabel, onSave, onSaveC
           </section>
         </div>
         <p className="editor__hint">
-          {scripture ? 'Blank lines and numbered verses start new slides.' : 'Write one key point per line.'} Long text splits automatically.
+          {scripture
+            ? 'Blank lines and numbered verses start new slides. Long verses split automatically.'
+            : 'Write one point per line. The single-slide layout fits the text to the screen.'}
         </p>
         {error && <p className="editor__error">{error}</p>}
         <div className="editor__foot text-editor__foot">

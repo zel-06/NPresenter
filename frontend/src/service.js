@@ -40,7 +40,9 @@ export const itemTarget = (item) => isTextEntry(item) ? { item_id: item.id, item
 const payload = (items) =>
   items.map((i) => {
     const id = typeof i.id === 'number' ? i.id : undefined
-    return isTextEntry(i) ? { id, kind: i.kind, title: i.title, text: i.text } : { id, song: i.song }
+    return isTextEntry(i)
+      ? { id, kind: i.kind, title: i.title, text: i.text, points_on_one_slide: i.points_on_one_slide }
+      : { id, song: i.song }
   })
 
 // Service setlists: the songs for one service, in order. Which service is chosen lives in the
@@ -142,19 +144,22 @@ export function useService(notify, { state, send, connected }) {
     if (saved) notify(`Added “${song.title}” to ${target.name}`)
   }
 
-  const addText = async ({ kind, title, text }) => {
+  const addText = async ({ kind, title, text, points_on_one_slide }) => {
     const target = active ?? (await create(defaultServiceName()))
     if (!target) return null
-    const setlist = await writeItems(target, () => api.addSetlistItem(target.id, { kind, title, text }))
+    const setlist = await writeItems(target, () => api.addSetlistItem(target.id, { kind, title, text, points_on_one_slide }))
     if (!setlist) return null
     notify(`Added ${title} to ${setlist.name}`)
     return setlist.added_item ?? setlist.items.at(-1)
   }
 
-  const updateText = async (itemId, { title, text }) => {
+  const updateText = async (itemId, { title, text, points_on_one_slide }) => {
     const setlist = setlists.find((entry) => entry.items.some((item) => item.id === itemId))
     if (!setlist) return null
-    const saved = await commit(setlist, setlist.items.map((item) => (item.id === itemId ? { ...item, title, text } : item)))
+    const items = setlist.items.map((item) => (
+      item.id === itemId ? { ...item, title, text, points_on_one_slide } : item
+    ))
+    const saved = await commit(setlist, items)
     return saved?.items.find((item) => item.id === itemId) ?? null
   }
 

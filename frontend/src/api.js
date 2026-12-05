@@ -46,8 +46,8 @@ export const api = {
     request('/online/import/', { method: 'POST', body: JSON.stringify({ id, lines_per_slide: linesPerSlide }) }),
   formatLyrics: (lyrics, linesPerSlide) =>
     request('/format/', { method: 'POST', body: JSON.stringify({ lyrics, lines_per_slide: linesPerSlide }) }),
-  previewText: (kind, title, text, signal) =>
-    request('/format/', { method: 'POST', body: JSON.stringify({ kind, title, text }), signal }),
+  previewText: (data, signal) =>
+    request('/format/', { method: 'POST', body: JSON.stringify(data), signal }),
   listSavedText: (kind, query, signal) =>
     request(`/saved-text/?${new URLSearchParams({ kind, q: query })}`, { signal }),
   getSavedText: (id, signal) => request(`/saved-text/${id}/`, { signal }),
@@ -66,16 +66,23 @@ export const api = {
   listMedia: () => request('/media/'),
   getUploadLimits: () => request('/media/uploads/'),
   deleteMedia: (id) => request(`/media/${id}/`, { method: 'DELETE' }),
-  uploadMedia: (file, onProgress) => upload(file, onProgress),
+  uploadMedia: upload,
 }
 
-// Files of any size are sent in 8 MB pieces that the server appends on disk, so a huge video
-// never has to fit in one request or in memory. A failed piece is retried a few times.
+// Larger files are sent in pieces on hosts that support staging them on disk.
 const PIECE = 8 * 1024 * 1024
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function upload(file, onProgress) {
+async function upload(file, onProgress, directUploadMb = 4) {
   const fallback = `“${file.name}” could not be uploaded. The server returned an unexpected response. Please try again.`
+  if (file.size <= directUploadMb * 1024 ** 2) {
+    const form = new FormData()
+    form.set('file', file)
+    onProgress?.(0)
+    const item = await request('/media/', { method: 'POST', headers: {}, body: form }, fallback)
+    onProgress?.(1)
+    return item
+  }
   // Name and size first, so the server can refuse a file it can't keep before it is sent.
   const { id } = await request('/media/uploads/', {
     method: 'POST',
