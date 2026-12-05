@@ -7,10 +7,11 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.db.models import Q
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
@@ -18,7 +19,7 @@ from . import live, media, online
 from .models import Media, SavedText, Setlist, SetlistItem, Song, TEXT_KIND_VALUES
 from .parsing import format_for_slides, text_slides
 from .serializers import (
-    MediaSerializer, SavedTextListSerializer, SavedTextSerializer,
+    BackgroundField, MediaSerializer, SavedTextListSerializer, SavedTextSerializer,
     SetlistSerializer, SongListSerializer, SongSerializer, clean_items, item_data,
 )
 
@@ -135,10 +136,22 @@ class SetlistViewSet(viewsets.ModelViewSet):
             setlist=setlist, position=setlist.items.count(), kind=data["kind"],
             song_id=data["song"], title=data["title"], text=data["text"],
             points_on_one_slide=data.get("points_on_one_slide", False),
+            background=data.get("background"),
         )
         self._changed(setlist.id)
         saved = SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data
         return Response({**saved, "added_item": item_data(item)}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch"], url_path=r"items/(?P<item_id>\d+)/design")
+    def update_item_design(self, request, pk=None, item_id=None):
+        setlist = self.get_object()
+        item = get_object_or_404(setlist.items.filter(kind__in=TEXT_KIND_VALUES), pk=item_id)
+        if "background" not in request.data:
+            raise serializers.ValidationError({"background": "A design is required."})
+        item.background = BackgroundField(allow_null=True).run_validation(request.data["background"])
+        item.save(update_fields=["background"])
+        self._changed(setlist.id)
+        return Response(SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data)
 
 
 class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):

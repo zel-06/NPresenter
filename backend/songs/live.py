@@ -122,7 +122,8 @@ def _load_item(item_id):
     if item is None:
         return None
     return {"id": f"{item.kind}-{item.id}", "kind": item.kind, "item": item.id, "title": item.title,
-            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide), "background": None}
+            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide),
+            "background": item.background}
 
 
 def _load_saved_text(item_id):
@@ -130,7 +131,8 @@ def _load_saved_text(item_id):
     if item is None:
         return None
     return {"id": f"saved-text-{item.id}", "kind": item.kind, "saved_text": item.id, "title": item.title,
-            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide), "background": None}
+            "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide),
+            "background": item.background}
 
 
 def _load_target(msg):
@@ -246,7 +248,7 @@ def _apply_look(look, patch, resolved):
 
 
 def clean_song_look(data):
-    """A look a song can save, validated, with its uploads looked up. fontUrl is kept so slide
+    """A saved look, validated, with its uploads looked up. fontUrl is kept so slide
     thumbnails can show an uploaded font. Returns None when it can't be used (for example its
     picture was deleted)."""
     if not isinstance(data, dict):
@@ -260,7 +262,7 @@ def clean_song_look(data):
 
 
 def _song_look(loaded):
-    """(patch, resolved) to apply a loaded song's saved look, or None. Runs before the lock.
+    """(patch, resolved) to apply a loaded item's saved look, or None.
     Looks saved before text styles were included only hold background keys; those still work."""
     saved = (loaded or {}).get("background")
     if not isinstance(saved, dict):
@@ -433,7 +435,7 @@ def _apply(msg, s):
         if targeted_next:
             index = 0 if switching or s["index"] is None else s["index"] + 1
         _set_slide(s, loaded, action, index)
-        # A song with a saved look brings it along when it goes up.
+        # An item with a saved look brings it along when it goes up.
         if switching and song_look:
             _apply_look(s["look"], *song_look)
     elif action in ("item_reload", "saved_text_reload", "reload"):

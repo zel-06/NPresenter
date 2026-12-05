@@ -144,10 +144,10 @@ export function useService(notify, { state, send, connected }) {
     if (saved) notify(`Added “${song.title}” to ${target.name}`)
   }
 
-  const addText = async ({ kind, title, text, points_on_one_slide }) => {
+  const addText = async ({ kind, title, text, points_on_one_slide, background }) => {
     const target = active ?? (await create(defaultServiceName()))
     if (!target) return null
-    const setlist = await writeItems(target, () => api.addSetlistItem(target.id, { kind, title, text, points_on_one_slide }))
+    const setlist = await writeItems(target, () => api.addSetlistItem(target.id, { kind, title, text, points_on_one_slide, background }))
     if (!setlist) return null
     notify(`Added ${title} to ${setlist.name}`)
     return setlist.added_item ?? setlist.items.at(-1)
@@ -163,6 +163,13 @@ export function useService(notify, { state, send, connected }) {
     return saved?.items.find((item) => item.id === itemId) ?? null
   }
 
+  const saveTextLook = async (itemId, background) => {
+    const setlist = setlists.find((entry) => entry.items.some((item) => item.id === itemId))
+    if (!setlist) return null
+    const saved = await writeItems(setlist, () => api.saveSetlistItemLook(setlist.id, itemId, background))
+    return saved?.items.find((item) => item.id === itemId) ?? null
+  }
+
   const move = (index, delta) => {
     const items = [...active.items]
     const j = index + delta
@@ -173,5 +180,5 @@ export function useService(notify, { state, send, connected }) {
 
   const removeAt = (index) => commit(active, active.items.filter((_, i) => i !== index))
 
-  return { setlists, active, saving, select, create, remove, addSong, addText, updateText, move, removeAt, refresh }
+  return { setlists, active, saving, select, create, remove, addSong, addText, updateText, saveTextLook, move, removeAt, refresh }
 }

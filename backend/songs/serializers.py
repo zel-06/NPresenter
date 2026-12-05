@@ -6,9 +6,17 @@ from . import live
 from .parsing import parse_slides, text_slides
 
 
+class BackgroundField(serializers.JSONField):
+    def to_internal_value(self, data):
+        cleaned = live.clean_song_look(super().to_internal_value(data))
+        if cleaned is None:
+            raise serializers.ValidationError("That look can't be saved (was its picture or video deleted?).")
+        return cleaned
+
+
 class SongSerializer(serializers.ModelSerializer):
     slides = serializers.SerializerMethodField()
-    background = serializers.JSONField(required=False, allow_null=True)
+    background = BackgroundField(required=False, allow_null=True)
 
     class Meta:
         model = Song
@@ -16,14 +24,6 @@ class SongSerializer(serializers.ModelSerializer):
 
     def get_slides(self, obj):
         return parse_slides(obj.lyrics)
-
-    def validate_background(self, value):
-        if value is None:
-            return None
-        cleaned = live.clean_song_look(value)
-        if cleaned is None:
-            raise serializers.ValidationError("That look can't be saved (was its picture or video deleted?).")
-        return cleaned
 
 
 class SongListSerializer(serializers.ModelSerializer):
@@ -40,10 +40,11 @@ class SavedTextListSerializer(serializers.ModelSerializer):
 
 class SavedTextSerializer(serializers.ModelSerializer):
     slides = serializers.SerializerMethodField()
+    background = BackgroundField(required=False, allow_null=True)
 
     class Meta:
         model = SavedText
-        fields = ["id", "kind", "title", "text", "points_on_one_slide", "slides"]
+        fields = ["id", "kind", "title", "text", "points_on_one_slide", "slides", "background"]
 
     def get_slides(self, obj):
         return text_slides(obj.kind, obj.title, obj.text, obj.points_on_one_slide)
@@ -55,6 +56,7 @@ def item_data(item):
             "id": item.id, "kind": item.kind, "song": None, "title": item.title, "artist": "",
             "text": item.text, "points_on_one_slide": item.points_on_one_slide,
             "slides": text_slides(item.kind, item.title, item.text, item.points_on_one_slide),
+            "background": item.background,
         }
     return {"id": item.id, "kind": "song", "song": item.song_id, "title": item.song.title, "artist": item.song.artist}
 
@@ -82,6 +84,8 @@ def clean_items(items):
                      "title": title, "text": str(raw.get("text") or "").strip()[:20000]}
             if kind == "points" and "points_on_one_slide" in raw:
                 entry["points_on_one_slide"] = serializers.BooleanField().run_validation(raw["points_on_one_slide"])
+            if "background" in raw:
+                entry["background"] = BackgroundField(allow_null=True).run_validation(raw["background"])
             cleaned.append(entry)
         else:
             song = _int_or_none(raw.get("song"))
@@ -141,7 +145,11 @@ class SetlistSerializer(serializers.ModelSerializer):
                 item.points_on_one_slide = data.get("points_on_one_slide", item.points_on_one_slide)
             else:
                 item.points_on_one_slide = False
-            item.save()
+            fields = ["position", "kind", "song", "title", "text", "points_on_one_slide"]
+            if "background" in data or item.kind == "song":
+                item.background = data.get("background")
+                fields.append("background")
+            item.save(update_fields=fields if item.pk else None)
             keep.append(item.id)
         setlist.items.exclude(id__in=keep).delete()
 

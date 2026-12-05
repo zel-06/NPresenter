@@ -53,6 +53,7 @@ export const api = {
   getSavedText: (id, signal) => request(`/saved-text/${id}/`, { signal }),
   createSavedText: (data) => request('/saved-text/', { method: 'POST', body: JSON.stringify(data) }),
   updateSavedText: (id, data) => request(`/saved-text/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
+  saveTextLook: (id, background) => request(`/saved-text/${id}/`, { method: 'PATCH', body: JSON.stringify({ background }) }),
   deleteSavedText: (id) => request(`/saved-text/${id}/`, { method: 'DELETE' }),
   exportSongs: () => request('/songs/export/'),
   importSongs: (data) => request('/songs/import/', { method: 'POST', body: JSON.stringify(data) }),
@@ -61,6 +62,8 @@ export const api = {
   updateSetlist: (id, data) => request(`/setlists/${id}/`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteSetlist: (id) => request(`/setlists/${id}/`, { method: 'DELETE' }),
   addSetlistItem: (id, item) => request(`/setlists/${id}/items/`, { method: 'POST', body: JSON.stringify(item) }),
+  saveSetlistItemLook: (id, itemId, background) =>
+    request(`/setlists/${id}/items/${itemId}/design/`, { method: 'PATCH', body: JSON.stringify({ background }) }),
   // A song's saved look is kept in its `background` field (named for when it held only that).
   saveSongLook: (id, look) => request(`/songs/${id}/`, { method: 'PATCH', body: JSON.stringify({ background: look }) }),
   listMedia: () => request('/media/'),

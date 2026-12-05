@@ -482,6 +482,36 @@ class ScriptureTests(TestCase):
 
 @override_settings(LIVE_STATE_SHARED=True)
 class SavedTextTests(TestCase):
+    def test_text_design_is_saved_for_reusable_entries_and_service_copies(self):
+        client = APIClient()
+        for kind in ("scripture", "points"):
+            with self.subTest(kind=kind):
+                service = Setlist.objects.create(name=kind)
+                url = f"/api/setlists/{service.id}/"
+                data = {"kind": kind, "title": kind, "text": "First line\nSecond line", "points_on_one_slide": kind == "points"}
+                saved = client.post("/api/saved-text/", data, format="json").data
+                saved_url = f"/api/saved-text/{saved['id']}/"
+                design = {"background": "custom", "custom": {"type": "solid", "from": "#123456"}, "align": "left"}
+                res = client.patch(saved_url, {"background": design}, format="json")
+                self.assertEqual(res.status_code, 200)
+                background = res.data["background"]
+                shown = live.apply({"action": "goto", "saved_text_id": saved["id"]})
+                self.assertEqual((shown["look"]["custom"]["from"], shown["look"]["align"]), ("#123456", "left"))
+
+                item = client.post(f"{url}items/", {**data, "background": background}, format="json").data["added_item"]
+                item_design_url = f"{url}items/{item['id']}/design/"
+                self.assertEqual(item["background"], background)
+                self.assertEqual(client.patch(item_design_url, {"background": {"background": "forest"}}, format="json").status_code, 200)
+                # Text edits and list updates can omit the saved design.
+                client.put(saved_url, {**data, "text": "Revised"}, format="json")
+                client.patch(url, {"items": [{**data, "id": item["id"]}]}, format="json")
+                self.assertEqual(client.get(saved_url).data["background"], background)
+                shown = live.apply({"action": "goto", "item_id": item["id"], "item_kind": kind})
+                self.assertEqual(shown["look"]["background"], "forest")
+                self.assertEqual(shown["song"]["slides"], item["slides"])
+                cleared = client.patch(item_design_url, {"background": None}, format="json")
+                self.assertIsNone(cleared.data["items"][0]["background"])
+
     def test_key_points_layout_is_preserved_in_preview_saved_text_and_service(self):
         client = APIClient()
         service = Setlist.objects.create(name="Sunday")

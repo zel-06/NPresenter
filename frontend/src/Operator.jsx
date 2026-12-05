@@ -12,12 +12,12 @@ import { fontCss } from './fonts'
 import { liveSlide, useLive } from './live'
 import { useMedia } from './media'
 import OnlineSearch from './OnlineSearch'
+import PresentationLook, { lookPayload } from './PresentationLook'
 import RemoteQR from './RemoteQR'
 import SavedTextList from './SavedTextList'
 import { isTextEntry, itemMatches, songTarget, textEntryLabel, textPresentation, useService } from './service'
 import ServicePanel from './ServicePanel'
 import SongEditor from './SongEditor'
-import SongLook, { songLookPayload } from './SongLook'
 import SongPicker from './SongPicker'
 import { useSongSearch } from './songSearch'
 import Stage from './Stage'
@@ -202,7 +202,7 @@ export default function Operator() {
     const storeLook = !isNew && (!editTarget.background || draftLook)
     const saved = isNew
       ? await api.createSong(data)
-      : await api.updateSong(editTarget.id, storeLook ? { ...data, background: songLookPayload(draftLook ?? look) } : data)
+      : await api.updateSong(editTarget.id, storeLook ? { ...data, background: lookPayload(draftLook ?? look) } : data)
     setModal(null)
     setOpened(saved)
     if (storeLook) clearLookDraft(saved.id)
@@ -248,6 +248,7 @@ export default function Operator() {
   const deleteSavedText = async () => {
     const item = textEditor.item
     await api.deleteSavedText(item.saved_text)
+    clearLookDraft(item.id)
     setOpened((current) => current?.id === item.id ? null : current)
     setSavedTextVersion((version) => version + 1)
     setModal(null)
@@ -264,15 +265,23 @@ export default function Operator() {
     }
   }
 
-  // Save (or with null, forget) the look a song brings with it when it goes live.
-  const saveSongLook = async (target, songLook) => {
+  const saveLook = async (target, background) => {
     setSavingLook(true)
     try {
-      const saved = await api.saveSongLook(target.id, songLook)
-      setOpened((cur) => (cur?.id === saved.id ? saved : cur))
-      clearLookDraft(saved.id)
-      refreshList()
-      notify(songLook ? `Saved design for “${saved.title}”` : `Moved “${saved.title}” to Library`)
+      const text = isTextEntry(target)
+      if (target.item != null) {
+        if (!await service.saveTextLook(target.item, background)) return
+      } else {
+        const saved = text
+          ? textPresentation(await api.saveTextLook(target.saved_text, background), true)
+          : await api.saveSongLook(target.id, background)
+        setOpened((cur) => (cur?.id === saved.id ? saved : cur))
+        if (!text) refreshList()
+      }
+      clearLookDraft(target.id)
+      notify(background ? `Saved design for “${target.title}”` : text
+        ? `Removed design for “${target.title}”`
+        : `Moved “${target.title}” to Library`)
     } catch (e) {
       notify(e.message, 'error')
     } finally {
@@ -325,7 +334,7 @@ export default function Operator() {
   }
 
   const songIsLive = song && state.song?.id === song.id
-  const lookTarget = song && !isText ? song : null
+  const lookTarget = song
   const thumbLook = song?.background && !songIsLive ? { ...look, ...song.background } : look
   const designLook = lookDrafts[lookTarget?.id] ?? (lookTarget?.background ? { ...look, ...lookTarget.background } : look)
   const designSlide = (songIsLive && song.slides[state.index]) || song?.slides[0]
@@ -579,11 +588,9 @@ export default function Operator() {
                 <button className="btn btn--small" onClick={openEditor} disabled={editorLoading}>
                   <Icon name="edit" size={14} /> {editorLoading ? 'Opening…' : 'Edit'}
                 </button>
-                {!isText && (
-                  <button className="btn btn--small btn--primary" onClick={openDesign}>
-                    <Icon name="droplet" size={14} /> Design
-                  </button>
-                )}
+                <button className="btn btn--small btn--primary" onClick={openDesign}>
+                  <Icon name="droplet" size={14} /> Design
+                </button>
               </span>
             </div>
             <div
@@ -737,14 +744,14 @@ export default function Operator() {
                 <button
                   className="btn btn--small"
                   disabled={!connected}
-                  onClick={() => send({ action: 'look', look: songLookPayload(designLook) })}
+                  onClick={() => send({ action: 'look', look: lookPayload(designLook) })}
                 >
                   Apply live
                 </button>
               )}
             </div>
             <Stage text={designSlide?.text} label={designSlide?.label} group={designSlide?.group} look={designLook} still />
-            {lookTarget && <SongLook target={lookTarget} look={designLook} onSave={saveSongLook} busy={savingLook} />}
+            {lookTarget && <PresentationLook target={lookTarget} look={designLook} onSave={saveLook} busy={savingLook || service.saving} />}
             <details className="design-section" open>
               <summary>Background</summary>
               <BackgroundPicker
@@ -807,7 +814,7 @@ export default function Operator() {
           item={textEditor.item}
           saveLabel={textEditor.saved ? 'Save' : textEditor.item ? 'Save in service' : 'Add to service'}
           onSave={textEditor.saved ? (data) => saveToSaved(data, textEditor.item?.saved_text) : saveServiceText}
-          onSaveCopy={textEditor.saved ? undefined : (data) => saveToSaved(data)}
+          onSaveCopy={textEditor.saved ? undefined : (data) => saveToSaved({ ...data, background: textEditor.item?.background })}
           onDelete={textEditor.saved && textEditor.item ? deleteSavedText : undefined}
           onClose={() => setModal(null)}
         />

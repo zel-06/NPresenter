@@ -60,6 +60,7 @@ class SetlistItem(models.Model):
     title = models.CharField(max_length=200, blank=True)
     text = models.TextField(blank=True)
     points_on_one_slide = models.BooleanField(default=False)
+    background = models.JSONField(null=True, blank=True)
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -76,6 +77,7 @@ class SavedText(models.Model):
     title = models.CharField(max_length=200)
     text = models.TextField(max_length=20000)
     points_on_one_slide = models.BooleanField(default=False)
+    background = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["title", "id"]
