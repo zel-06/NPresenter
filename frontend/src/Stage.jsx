@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { stageBackground } from './backgrounds'
 import { CHURCH, TAGLINE } from './brand'
+import FittedText from './FittedText'
 import { fontCss } from './fonts'
 
-// The 16:9 lyric surface. Used for the operator previews, the phone remote and
-// the real output, so what the operator sees is exactly what the audience sees.
-//   still: show a background video's first frame instead of playing it (saves phones' data)
+// The shared 16:9 surface for operator previews and projector output.
+//   still: show a background video's first frame instead of playing it
 //   sound: let a background video play its sound if the operator turned sound on (output only)
 //   epoch: changes when the operator presses "restart video"
 //   group: the slide's section group; scripture slides always show their reference
@@ -25,12 +25,14 @@ export default function Stage({
   const body = mode === 'live' ? text : mode === 'message' ? message : ''
   const media = look.background === 'media' ? look.media : null
   const dim = Number(look.dim) || 0
+  const showLogo = mode === 'logo'
+  const showLabel = mode === 'live' && label && (look.showLabel || group === 'scripture')
   const classes = [
     'stage',
     `stage--${look.position || 'center'}`,
-    `stage--align-${look.align || 'center'}`,
+    showLogo && 'stage--logo',
     mode === 'black' && 'is-blackout',
-    look.animate && !media && 'stage--animate',
+    look.animate && !media && !showLogo && 'stage--animate',
     className,
   ]
   return (
@@ -45,37 +47,39 @@ export default function Stage({
           fit={look.mediaFit}
           loop={look.mediaLoop}
           still={still}
-          paused={look.mediaPaused}
-          sound={sound && look.mediaSound && mode !== 'black'}
+          paused={look.mediaPaused || showLogo}
+          sound={sound && look.mediaSound && mode !== 'black' && !showLogo}
           epoch={epoch}
         />
       )}
       {media && dim > 0 && <div className="stage__dim" style={{ background: `rgba(0, 0, 0, ${dim})` }} />}
-      {mode === 'logo' && (
+      {showLogo && (
         <div className="stage__logo">
           <img src="/logo.png" alt={`${CHURCH} · ${TAGLINE}`} draggable="false" />
         </div>
       )}
       {body && (
-        <div
-          key={mode + body}
-          className={`stage__text fx-${look.textEffect || 'shadow'}`}
-          style={{
-            fontSize: `${look.fontSize}cqw`,
-            textTransform: look.uppercase ? 'uppercase' : 'none',
-            fontWeight: look.fontWeight,
-            fontStyle: look.italic ? 'italic' : 'normal',
-            color: look.textColor,
-            textAlign: look.align,
-            lineHeight: look.lineHeight,
-            letterSpacing: `${look.letterSpacing || 0}em`,
-          }}
-        >
-          {body}
+        <div className="stage__content">
+          <FittedText
+            className="stage__text"
+            textClass={`fx-${look.textEffect || 'shadow'}`}
+            style={{
+              '--preferred-size': `${look.fontSize}cqw`,
+              textTransform: look.uppercase ? 'uppercase' : 'none',
+              fontWeight: look.fontWeight,
+              fontStyle: look.italic ? 'italic' : 'normal',
+              color: look.textColor,
+              textAlign: look.align,
+              lineHeight: look.lineHeight,
+              letterSpacing: `${look.letterSpacing || 0}em`,
+            }}
+          >
+            {body}
+          </FittedText>
+          {showLabel && (
+            <div className={`stage__label ${group === 'scripture' ? 'stage__label--ref' : ''}`}>{label}</div>
+          )}
         </div>
-      )}
-      {mode === 'live' && body && label && (look.showLabel || group === 'scripture') && (
-        <div className={`stage__label ${group === 'scripture' ? 'stage__label--ref' : ''}`}>{label}</div>
       )}
     </div>
   )

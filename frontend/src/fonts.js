@@ -62,10 +62,11 @@ export function ensureFont(id, url) {
   if (!url || registered.has(id) || typeof FontFace === 'undefined') return
   const face = new FontFace(`np-media-${id}`, `url("${url}")`)
   registered.set(id, face)
-  face
-    .load()
-    .then((f) => document.fonts.add(f))
-    .catch(() => registered.delete(id))
+  document.fonts.add(face)
+  face.load().catch(() => {
+    document.fonts.delete(face)
+    registered.delete(id)
+  })
 }
 
 export function familyCss(font, url) {

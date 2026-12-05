@@ -3,8 +3,9 @@ import { api } from './api'
 import BackgroundPicker from './BackgroundPicker'
 import { stageBackground } from './backgrounds'
 import { APP_NAME, CHURCH, TAGLINE } from './brand'
-import { timeText, useClock } from './clock'
+import ScreenClock from './ScreenClock'
 import Footer from './Footer'
+import FittedText from './FittedText'
 import { useConfirm, useNotify } from './dialog'
 import { BrandMark, Icon } from './icons'
 import { fontCss } from './fonts'
@@ -16,8 +17,9 @@ import ScriptureEditor from './ScriptureEditor'
 import { itemMatches, scriptureSong, songTarget, useService } from './service'
 import ServicePanel from './ServicePanel'
 import SongEditor from './SongEditor'
-import SongLook from './SongLook'
+import SongLook, { songLookPayload } from './SongLook'
 import SongPicker from './SongPicker'
+import { useSongSearch } from './songSearch'
 import Stage from './Stage'
 import TextPanel from './TextPanel'
 import { useTheme } from './theme'
@@ -29,21 +31,29 @@ const PANES = [
 ]
 const PRESETS = [`Welcome to ${CHURCH}!`, 'Please silence your phones', "Let's pray", 'Tithes & offerings', 'God bless you!']
 const MODE_LABEL = { live: 'Live', clear: 'Clear', black: 'Black', logo: 'Logo', message: 'Message' }
+const LIBRARY_TABS = [['library', 'Library', 'music'], ['saved', 'Saved', 'save'], ['service', 'Service', 'calendar']]
+const MONITOR_TABS = [['live', 'Live', 'monitor'], ['design', 'Design', 'droplet'], ['message', 'Message', 'message']]
 
 export default function Operator() {
   const live = useLive()
-  const { state, send, connected } = live
+  const { state, send, connected, pending, issue } = live
   const [theme, toggleTheme] = useTheme()
-  const now = useClock()
-  const [songs, setSongs] = useState([])
   const [query, setQuery] = useState('')
+  const { songs, error: searchError, refresh: refreshList } = useSongSearch(query)
   const [opened, setOpened] = useState(null) // the song or scripture being browsed, not necessarily live
+  const [opening, setOpening] = useState(null)
+  const [editorLoading, setEditorLoading] = useState(false)
+  const [editTarget, setEditTarget] = useState(null)
   const [modal, setModal] = useState(null) // null | 'new' | 'edit' | 'online' | 'qr' | 'scripture-new' | 'scripture-edit' | 'add-songs'
   const [pane, setPane] = useState('library') // which panel shows on phones / small tablets
-  const [libTab, setLibTab] = useState('library') // 'library' | 'service'
+  const [libTab, setLibTab] = useState('library')
+  const [monitorTab, setMonitorTab] = useState('live')
+  const [lookDrafts, setLookDrafts] = useState({})
+  const [savingLook, setSavingLook] = useState(false)
   const [error, setError] = useState('')
   const [draft, setDraft] = useState('')
   const fileRef = useRef(null)
+  const selectionRequest = useRef(null)
   const { look, mode } = state
   const current = liveSlide(state)
   const notify = useNotify()
@@ -54,80 +64,64 @@ export default function Operator() {
   const serviceItems = service.active?.items ?? []
 
   // A scripture is read from the service list (or the live state), so edits show straight away.
-  const song =
-    opened?.kind === 'scripture'
+  const selectedSong = opening ? null : opened?.kind === 'scripture'
       ? (scriptureSong(service.setlists.flatMap((sl) => sl.items).find((i) => i.id === opened.item)) ??
         (state.song?.id === opened.id ? state.song : null))
       : opened
+  const song = opening ? null : selectedSong ?? state.song
 
-  const refreshList = useCallback(async (q) => {
+  useEffect(() => () => selectionRequest.current?.abort(), [])
+
+  const openSong = useCallback(async (id, title) => {
+    selectionRequest.current?.abort()
+    const controller = new AbortController()
+    selectionRequest.current = controller
+    setOpening({ id, title })
+    setError('')
+    setPane('slides')
     try {
-      setSongs(await api.listSongs(q))
-      setError('')
-    } catch {
-      setError('Cannot reach the Django API on port 8000. Is the backend running?')
-    }
-  }, [])
-
-  useEffect(() => {
-    const t = setTimeout(() => refreshList(query), 150)
-    return () => clearTimeout(t)
-  }, [query, refreshList])
-
-  const openSong = useCallback(async (id) => {
-    try {
-      setOpened(await api.getSong(id))
-      setPane('slides')
+      const detail = await api.getSong(id, controller.signal)
+      if (!controller.signal.aborted) setOpened(detail)
     } catch (e) {
-      setError(e.message)
+      if (!controller.signal.aborted) setError(e.message)
+    } finally {
+      if (!controller.signal.aborted) setOpening(null)
     }
   }, [])
 
   const openItem = useCallback(
     (item) => {
       if (item.kind === 'scripture') {
+        selectionRequest.current?.abort()
+        setOpening(null)
+        setError('')
         setOpened(scriptureSong(item))
         setPane('slides')
       } else {
-        openSong(item.song)
+        openSong(item.song, item.title)
       }
     },
     [openSong],
   )
-
-  // When the live song changes (for example from a phone remote), show it here too.
-  const liveSongId = state.song?.id
-  useEffect(() => {
-    if (!liveSongId) return
-    let stale = false
-    const isScripture = String(liveSongId).startsWith('scripture-')
-    const load = isScripture
-      ? Promise.resolve({ id: liveSongId, kind: 'scripture', item: Number(String(liveSongId).slice(10)) })
-      : api.getSong(liveSongId)
-    load.then((s) => !stale && setOpened((cur) => (cur?.id === s.id ? cur : s))).catch(() => {})
-    return () => {
-      stale = true
-    }
-  }, [liveSongId])
 
   const goLive = useCallback((s, index) => send({ action: 'goto', ...songTarget(s), index }), [send])
 
   // Next/prev act on the live song, unless a different song is open: then start it.
   const step = useCallback(
     (delta) => {
-      if (song && state.song?.id !== song.id) {
-        if (delta > 0 && song.slides.length) goLive(song, 0)
-        return
+      if (opening) return
+      if (delta > 0 && song) {
+        if (song.slides.length) send({ action: 'next', ...songTarget(song) })
+      } else {
+        send({ action: delta > 0 ? 'next' : 'prev', ...(song && songTarget(song)) })
       }
-      send({ action: delta > 0 ? 'next' : 'prev' })
     },
-    [song, state.song?.id, goLive, send],
+    [opening, song, send],
   )
 
   const clearText = useCallback(() => send({ action: 'clear' }), [send])
   const toggleBlack = useCallback(() => send({ action: 'black' }), [send])
   const toggleLogo = useCallback(() => send({ action: 'logo' }), [send])
-  const setLook = (patch) => send({ action: 'look', look: patch })
   const showMessage = (text) => text.trim() && send({ action: 'message', text: text.trim() })
 
   // Where the open song sits in the chosen service.
@@ -137,11 +131,31 @@ export default function Operator() {
   const inService = new Set(serviceItems.filter((i) => i.kind !== 'scripture').map((i) => i.song))
   const isScripture = song?.kind === 'scripture'
 
+  const openEditor = async () => {
+    if (!song || editorLoading) return
+    const previousSelection = selectionRequest.current
+    setEditorLoading(true)
+    try {
+      const detail = isScripture
+        ? selectedSong ?? scriptureSong(serviceItems.find((item) => item.id === song.item))
+        : typeof song.lyrics === 'string' ? song : await api.getSong(song.id)
+      if (!detail) throw new Error('Open the scripture from its service to edit it.')
+      if (previousSelection !== selectionRequest.current) return
+      setEditTarget(detail)
+      setModal(isScripture ? 'scripture-edit' : 'edit')
+    } catch (e) {
+      notify(e.message, 'error')
+    } finally {
+      setEditorLoading(false)
+    }
+  }
+
   useEffect(() => {
     const onKey = (e) => {
       if (modal || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea, select, .modal')) return
       if (document.querySelector('.modal')) return // a pop-up is open
       const k = e.key
+      if (k === ' ' && e.target.closest('button, summary, a')) return
       const lower = k.toLowerCase()
       if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(k)) step(1)
       else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(k)) step(-1)
@@ -160,29 +174,43 @@ export default function Operator() {
 
   const openWindow = (path, name) => window.open(path, name, 'width=1280,height=720')
 
+  const clearLookDraft = (id) => setLookDrafts((drafts) => {
+    const next = { ...drafts }
+    delete next[id]
+    return next
+  })
+
   const save = async (data) => {
-    const saved = modal === 'new' ? await api.createSong(data) : await api.updateSong(song.id, data)
+    const isNew = modal === 'new'
+    const draftLook = isNew ? null : lookDrafts[editTarget.id]
+    const storeLook = !isNew && (!editTarget.background || draftLook)
+    const saved = isNew
+      ? await api.createSong(data)
+      : await api.updateSong(editTarget.id, storeLook ? { ...data, background: songLookPayload(draftLook ?? look) } : data)
     setModal(null)
     setOpened(saved)
+    if (storeLook) clearLookDraft(saved.id)
+    setLibTab(saved.background ? 'saved' : 'library')
     setPane('slides')
-    refreshList(query)
+    refreshList()
     service.refresh()
-    notify(modal === 'new' ? `Added “${saved.title}”` : 'Song saved')
+    notify(isNew ? `Added “${saved.title}” to Library` : `Saved “${saved.title}”`)
   }
 
   const remove = async () => {
-    await api.deleteSong(song.id)
+    await api.deleteSong(editTarget.id)
+    clearLookDraft(editTarget.id)
     setModal(null)
     setOpened(null)
     setPane('library')
-    refreshList(query)
+    refreshList()
     service.refresh()
-    notify(`Deleted “${song.title}”`)
+    notify(`Deleted “${editTarget.title}”`)
   }
 
   const saveScripture = async (data) => {
     if (modal === 'scripture-edit') {
-      await service.updateScripture(song.item, data)
+      if (!(await service.updateScripture(editTarget.item, data))) return false
       setModal(null)
       notify('Scripture saved')
       return true
@@ -197,12 +225,18 @@ export default function Operator() {
 
   // Save (or with null, forget) the look a song brings with it when it goes live.
   const saveSongLook = async (target, songLook) => {
+    setSavingLook(true)
     try {
       const saved = await api.saveSongLook(target.id, songLook)
       setOpened((cur) => (cur?.id === saved.id ? saved : cur))
-      notify(songLook ? `Look saved for “${saved.title}”` : `“${saved.title}” no longer has its own look`)
+      clearLookDraft(saved.id)
+      setLibTab(songLook ? 'saved' : 'library')
+      refreshList()
+      notify(songLook ? `Saved design for “${saved.title}”` : `Moved “${saved.title}” to Library`)
     } catch (e) {
       notify(e.message, 'error')
+    } finally {
+      setSavingLook(false)
     }
   }
 
@@ -210,7 +244,8 @@ export default function Operator() {
     setModal(null)
     setOpened(s)
     setPane('slides')
-    refreshList(query)
+    setLibTab('library')
+    refreshList()
     notify(`Added “${s.title}” from online`)
   }
 
@@ -244,17 +279,38 @@ export default function Operator() {
       if (!ok) return
       const { added, skipped } = await api.importSongs(data)
       notify(`Imported ${added} song${added === 1 ? '' : 's'}${skipped ? `, skipped ${skipped}` : ''}`)
-      refreshList(query)
+      refreshList()
     } catch (err) {
       notify(err instanceof SyntaxError ? 'That file is not a valid backup.' : err.message, 'error')
     }
   }
 
   const songIsLive = song && state.song?.id === song.id
-  // The live song gets the saved look; with none live, the open song does.
-  const lookTarget = state.song?.kind === 'song' ? state.song : song && !isScripture ? song : null
-  // Thumbnails and "Up next" show the open song with its saved look.
-  const thumbLook = song?.background ? { ...look, ...song.background } : look
+  const lookTarget = song && !isScripture ? song : null
+  const thumbLook = song?.background && !songIsLive ? { ...look, ...song.background } : look
+  const designLook = lookDrafts[lookTarget?.id] ?? (lookTarget?.background ? { ...look, ...lookTarget.background } : look)
+  const designSlide = (songIsLive && song.slides[state.index]) || song?.slides[0]
+  const visibleSongs = songs?.filter((entry) => Boolean(entry.background) === (libTab === 'saved')) ?? []
+  const pendingSlide = song && pending?.action === 'goto' &&
+    itemMatches({ id: pending.item_id, song: pending.song_id }, song) ? pending.index : null
+  const editDesign = (patch) => {
+    if (!lookTarget) {
+      send({ action: 'look', look: patch })
+      return
+    }
+    setLookDrafts((drafts) => {
+      const previous = drafts[lookTarget.id] ?? designLook
+      const next = { ...previous, ...patch }
+      if (patch.custom) next.custom = { ...previous.custom, ...patch.custom }
+      if (patch.media) next.media = mediaLib.items.find((item) => item.id === patch.media.id) ?? patch.media
+      if (patch.font) next.fontUrl = mediaLib.items.find((item) => `media:${item.id}` === patch.font)?.url ?? null
+      return { ...drafts, [lookTarget.id]: next }
+    })
+  }
+  const openDesign = () => {
+    setMonitorTab('design')
+    setPane('live')
+  }
   const next = songIsLive ? song.slides[(state.index ?? -1) + 1] : song?.slides[0]
 
   const nowText =
@@ -287,7 +343,7 @@ export default function Operator() {
           </span>
           <span className="op__now-text">{nowText}</span>
         </div>
-        <time className="op__clock">{timeText(now)}</time>
+        <ScreenClock className="op__clock" />
         <div className="op__actions">
           {!connected && <span className="offline">Offline</span>}
           <button className={`btn ${mode === 'clear' ? 'is-on' : ''}`} onClick={clearText} title="Clear text (C)">
@@ -327,60 +383,68 @@ export default function Operator() {
       </header>
 
       <aside className="lib pane pane--library">
-        <div className="panel-head panel-head--tabs">
-          <div className="seg" role="tablist">
-            <button role="tab" aria-selected={libTab === 'library'} className={libTab === 'library' ? 'is-on' : ''} onClick={() => setLibTab('library')}>
-              <Icon name="music" size={14} /> Library
+        <nav className="workspace-switch" aria-label="Browse songs and services">
+          {LIBRARY_TABS.map(([key, label, icon]) => (
+            <button key={key} aria-pressed={libTab === key} onClick={() => setLibTab(key)}>
+              <Icon name={icon} size={16} /> {label}
             </button>
-            <button role="tab" aria-selected={libTab === 'service'} className={libTab === 'service' ? 'is-on' : ''} onClick={() => setLibTab('service')}>
-              <Icon name="calendar" size={14} /> Service
-              {serviceItems.length > 0 && <span className="count">{serviceItems.length}</span>}
-            </button>
-          </div>
-        </div>
+          ))}
+        </nav>
 
-        {libTab === 'library' ? (
+        {libTab !== 'service' ? (
           <>
             <input
               className="lib__search"
               type="search"
-              placeholder="Search title, artist, lyrics"
+              aria-label={libTab === 'saved' ? 'Search saved songs' : 'Search library'}
+              placeholder={libTab === 'saved' ? 'Search saved songs' : 'Search library'}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <div className="lib__btns">
+            {libTab === 'library' && <div className="lib__btns">
               <button className="btn btn--small btn--primary" onClick={() => setModal('new')}>
                 <Icon name="plus" size={14} /> New song
               </button>
               <button className="btn btn--small" onClick={() => setModal('online')}>
                 <Icon name="globe" size={14} /> Online
               </button>
-            </div>
-            {error && <p className="lib__error">{error}</p>}
+            </div>}
+            {searchError && <p className="lib__error" role="alert">{searchError}</p>}
             <ul className="lib__list">
-              {songs.map((s) => (
+              {visibleSongs.map((s) => (
                 <li key={s.id}>
-                  <button className={`lib__item ${song?.id === s.id ? 'is-selected' : ''}`} onClick={() => openSong(s.id)}>
-                    <span className="lib__title">
-                      {state.song?.id === s.id && mode === 'live' && <i className="dot" />}
-                      {s.title}
-                      {inService.has(s.id) && (
-                        <span className="lib__badge" title="In the current service">
-                          <Icon name="calendar" size={11} />
-                        </span>
-                      )}
+                  <button
+                    className={`lib__item ${(opening?.id ?? song?.id) === s.id ? 'is-selected' : ''}`}
+                    aria-busy={opening?.id === s.id}
+                    onClick={() => openSong(s.id, s.title)}
+                  >
+                    {s.background ? (
+                      <span className="lib__art" style={{ background: stageBackground(s.background) }}>
+                        {s.background.media?.kind === 'video' && s.background.background === 'media' && <Icon name="play" size={13} />}
+                      </span>
+                    ) : <span className="lib__art lib__art--plain"><Icon name="music" size={16} /></span>}
+                    <span className="lib__entry">
+                      <span className="lib__title">{s.title}</span>
+                      {s.artist && <span className="lib__artist">{s.artist}</span>}
                     </span>
-                    {s.artist && <span className="lib__artist">{s.artist}</span>}
+                    {inService.has(s.id) && <span className="lib__badge" title="In the current service"><Icon name="calendar" size={13} /></span>}
+                    {state.song?.id === s.id && mode === 'live' && <i className="dot" aria-label="Live" />}
                   </button>
                 </li>
               ))}
-              {!songs.length && !error && <li className="empty">No songs found.</li>}
+              {!songs && !searchError && <li className="empty">Loading songs…</li>}
+              {songs && !visibleSongs.length && (
+                <li className="empty">
+                  {query.trim()
+                    ? 'No matching songs.'
+                    : libTab === 'saved'
+                      ? 'Save a song’s design to see it here.'
+                      : 'Add or import a song to start preparing it.'}
+                </li>
+              )}
             </ul>
             <div className="lib__foot">
-              <span>
-                {songs.length} song{songs.length === 1 ? '' : 's'}
-                {query && ' found'}
-              </span>
+              <span>{visibleSongs.length} {libTab === 'saved' ? 'saved ' : ''}{visibleSongs.length === 1 ? 'song' : 'songs'}</span>
               <span className="spacer" />
               <button className="icon-btn" title="Export library backup" aria-label="Export library" onClick={exportLibrary}>
                 <Icon name="download" size={15} />
@@ -404,17 +468,21 @@ export default function Operator() {
       </aside>
 
       <main className="slides pane pane--slides">
-        {song ? (
+        {(pending || issue) && (
+          <p className={`command-status ${issue ? 'command-status--error' : ''}`} role="status">
+            {issue || 'Sending to presenter…'}
+          </p>
+        )}
+        {error && <p className="command-status command-status--error" role="alert">{error}</p>}
+        {opening ? (
+          <div className="welcome" role="status"><h2>{opening.title}</h2><p>Loading slides…</p></div>
+        ) : song ? (
           <>
-            <div className="panel-head">
-              <span className="slides__title">
-                {isScripture && <Icon name="book" size={15} />} {song.title}
-                <span className="muted">
-                  {' '}
-                  · {isScripture ? 'Scripture · ' : ''}
-                  {song.slides.length} slides
-                </span>
-              </span>
+            <div className="slides__head">
+              <div className="slides__heading">
+                <h1>{song.title}</h1>
+                <p>{[isScripture ? 'Scripture' : song.artist, `${song.slides.length} slides`, song.background && 'Saved design'].filter(Boolean).join(' · ')}</p>
+              </div>
               <span className="panel-head__btns">
                 {servicePos >= 0 ? (
                   <>
@@ -441,14 +509,19 @@ export default function Operator() {
                   </>
                 ) : (
                   !isScripture && (
-                    <button className="btn btn--small" onClick={() => service.addSong(song)}>
+                    <button className="btn btn--small" onClick={() => service.addSong(song)} disabled={service.saving}>
                       <Icon name="plus" size={14} /> Add to service
                     </button>
                   )
                 )}
-                <button className="btn btn--small" onClick={() => setModal(isScripture ? 'scripture-edit' : 'edit')}>
-                  <Icon name="edit" size={14} /> Edit
+                <button className="btn btn--small" onClick={openEditor} disabled={editorLoading}>
+                  <Icon name="edit" size={14} /> {editorLoading ? 'Opening…' : 'Edit'}
                 </button>
+                {!isScripture && (
+                  <button className="btn btn--small btn--primary" onClick={openDesign}>
+                    <Icon name="droplet" size={14} /> Design
+                  </button>
+                )}
               </span>
             </div>
             <div
@@ -460,10 +533,11 @@ export default function Operator() {
                 return (
                   <button
                     key={sl.index}
-                    className={`slide g-${sl.group} ${isLive ? 'is-live' : ''} ${isLive && mode !== 'live' ? 'is-held' : ''}`}
+                    className={`slide g-${sl.group} ${isLive ? 'is-live' : ''} ${isLive && mode !== 'live' ? 'is-held' : ''} ${pendingSlide === sl.index ? 'is-pending' : ''}`}
+                    disabled={!connected}
                     onClick={() => goLive(song, sl.index)}
                   >
-                    <span className="slide__text">{sl.text}</span>
+                    <span className="slide__text"><FittedText>{sl.text}</FittedText></span>
                     <span className="slide__foot">
                       <span>{sl.index + 1}</span>
                       <span>{sl.label}</span>
@@ -477,11 +551,8 @@ export default function Operator() {
         ) : (
           <div className="welcome">
             <BrandMark size={68} />
-            <h2>Welcome to {APP_NAME}</h2>
-            <p className="welcome__church">
-              {CHURCH} · <em>{TAGLINE}</em>
-            </p>
-            <p className="muted">Pick a song from the library, or add a new one to get started.</p>
+            <h2>Choose a song to present</h2>
+            <p className="muted">Browse Library or Saved to open a song and preview its slides.</p>
             <div className="welcome__btns">
               <button className="btn btn--primary" onClick={() => setModal('new')}>
                 <Icon name="plus" /> New song
@@ -495,97 +566,142 @@ export default function Operator() {
       </main>
 
       <aside className="mon pane pane--live">
-        <div className="panel-head">
-          <span>Live preview</span>
-          <span className={`status status--${mode}`}>{mode.toUpperCase()}</span>
-        </div>
-        <Stage
-          text={current?.text}
-          label={current?.label}
-          group={current?.group}
-          mode={mode}
-          message={state.message}
-          look={look}
-          epoch={state.mediaEpoch}
-        />
-        <div className="mon__steps">
-          <button className="btn" onClick={() => step(-1)}>
-            <Icon name="left" /> Prev
-          </button>
-          <button className="btn btn--primary" onClick={() => step(1)}>
-            Next <Icon name="right" />
-          </button>
-        </div>
-        {state.song && (
-          <p className="mon__count">
-            {state.song.title} ·{' '}
-            {state.index == null ? 'loaded, press Next to show' : `slide ${state.index + 1} of ${state.song.slides.length}`}
-          </p>
+        <nav className="workspace-switch" aria-label="Screen controls">
+          {MONITOR_TABS.map(([key, label, icon]) => (
+            <button key={key} aria-pressed={monitorTab === key} onClick={() => setMonitorTab(key)}>
+              <Icon name={icon} size={16} /> {label}
+            </button>
+          ))}
+        </nav>
+        {monitorTab === 'live' && (
+          <>
+            <div className="panel-head">
+              <span>Live preview</span>
+              <span className={`status status--${mode}`}>{mode.toUpperCase()}</span>
+            </div>
+            <Stage
+              text={current?.text}
+              label={current?.label}
+              group={current?.group}
+              mode={mode}
+              message={state.message}
+              look={look}
+              epoch={state.mediaEpoch}
+            />
+            <div className="mon__steps">
+              <button className="btn" onClick={() => step(-1)} disabled={!connected || !!opening || !song?.slides.length}>
+                <Icon name="left" /> Prev
+              </button>
+              <button className="btn btn--primary" onClick={() => step(1)} disabled={!connected || !!opening || !song?.slides.length}>
+                Next <Icon name="right" />
+              </button>
+            </div>
+            {look.background === 'media' && look.media?.kind === 'video' && (
+              <div className="mon__steps">
+                <button className="btn" onClick={() => send({ action: 'look', look: { mediaPaused: !look.mediaPaused } })}>
+                  <Icon name={look.mediaPaused ? 'play' : 'pause'} /> {look.mediaPaused ? 'Play' : 'Pause'} video
+                </button>
+                <button className="btn" onClick={() => send({ action: 'media_restart' })}>
+                  <Icon name="restart" /> Restart video
+                </button>
+              </div>
+            )}
+            {state.song && (
+              <p className="mon__count">
+                {state.song.title} ·{' '}
+                {state.index == null ? 'loaded, press Next to show' : `slide ${state.index + 1} of ${state.song.slides.length}`}
+              </p>
+            )}
+
+            <div className="panel-head panel-head--sub"><span>Up next</span></div>
+            <Stage text={next?.text} label={next?.label} group={next?.group} look={thumbLook} still className="stage--next" />
+          </>
         )}
 
-        <div className="panel-head panel-head--sub"><span>Up next</span></div>
-        <Stage text={next?.text} label={next?.label} group={next?.group} look={thumbLook} still className="stage--next" />
-
-        <div className="panel-head panel-head--sub">
-          <span>Message</span>
-          {mode === 'message' && <span className="status status--message">ON SCREEN</span>}
-        </div>
-        <form
-          className="msg"
-          onSubmit={(e) => {
-            e.preventDefault()
-            showMessage(draft)
-          }}
-        >
-          <div className="msg__row">
-            <textarea
-              rows={2}
-              value={draft}
-              placeholder="Announcement, scripture, welcome..."
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  showMessage(draft)
-                }
+        {monitorTab === 'message' && (
+          <>
+            <div className="panel-head">
+              <span>Message</span>
+              {mode === 'message' && <span className="status status--message">ON SCREEN</span>}
+            </div>
+            <form
+              className="msg"
+              onSubmit={(e) => {
+                e.preventDefault()
+                showMessage(draft)
               }}
-            />
-            <button className="btn btn--primary" disabled={!draft.trim()}>
-              <Icon name="message" size={14} /> Show
-            </button>
-          </div>
-          <div className="chips">
-            {PRESETS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setDraft(p)
-                  showMessage(p)
-                }}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </form>
+            >
+              <div className="msg__row">
+                <textarea
+                  rows={2}
+                  value={draft}
+                  placeholder="Announcement, scripture, welcome..."
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      showMessage(draft)
+                    }
+                  }}
+                />
+                <button className="btn btn--primary" disabled={!draft.trim()}>
+                  <Icon name="message" size={14} /> Show
+                </button>
+              </div>
+              <div className="chips">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      setDraft(p)
+                      showMessage(p)
+                    }}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </form>
+          </>
+        )}
 
-        <div className="panel-head panel-head--sub"><span>Song look</span></div>
-        <SongLook target={lookTarget} look={look} onSave={saveSongLook} />
+        {monitorTab === 'design' && (
+          <>
+            <div className="panel-head">
+              <span>{lookTarget ? 'Design preview' : 'Live screen design'}</span>
+              {lookTarget && songIsLive && (
+                <button
+                  className="btn btn--small"
+                  disabled={!connected}
+                  onClick={() => send({ action: 'look', look: songLookPayload(designLook) })}
+                >
+                  Apply live
+                </button>
+              )}
+            </div>
+            <Stage text={designSlide?.text} label={designSlide?.label} group={designSlide?.group} look={designLook} still />
+            {lookTarget && <SongLook target={lookTarget} look={designLook} onSave={saveSongLook} busy={savingLook} />}
+            <details className="design-section" open>
+              <summary>Background</summary>
+              <BackgroundPicker
+                look={designLook}
+                setLook={editDesign}
+                media={mediaLib}
+                onRestart={lookTarget ? undefined : () => send({ action: 'media_restart' })}
+              />
+            </details>
+            <details className="design-section">
+              <summary>Text style</summary>
+              <TextPanel look={designLook} setLook={editDesign} media={mediaLib} />
+            </details>
+          </>
+        )}
 
-        <div className="panel-head panel-head--sub"><span>Background</span></div>
-        <BackgroundPicker
-          look={look}
-          setLook={setLook}
-          media={mediaLib}
-          onRestart={() => send({ action: 'media_restart' })}
-        />
-
-        <div className="panel-head panel-head--sub"><span>Text</span></div>
-        <TextPanel look={look} setLook={setLook} media={mediaLib} />
-
-        <dl className="keys">
+        {monitorTab === 'live' && <details className="design-section keyboard-shortcuts">
+          <summary>Keyboard shortcuts</summary>
+          <dl className="keys">
           <dt><kbd>→</kbd> <kbd>Space</kbd></dt><dd>Next slide</dd>
           <dt><kbd>←</kbd></dt><dd>Previous slide</dd>
           <dt><kbd>1</kbd>–<kbd>9</kbd> <kbd>0</kbd></dt><dd>Jump to slide 1–10</dd>
@@ -594,12 +710,13 @@ export default function Operator() {
           <dt><kbd>B</kbd></dt><dd>Black screen</dd>
           <dt><kbd>L</kbd></dt><dd>Logo screen</dd>
           <dt><kbd>N</kbd></dt><dd>Next song in service</dd>
-        </dl>
+          </dl>
+        </details>}
       </aside>
 
       <nav className="tabs">
         {PANES.map(([key, name, icon]) => (
-          <button key={key} className={pane === key ? 'is-on' : ''} onClick={() => setPane(key)}>
+          <button key={key} className={pane === key ? 'is-on' : ''} aria-pressed={pane === key} onClick={() => setPane(key)}>
             <Icon name={icon} />
             {name}
             {key === 'live' && mode !== 'clear' && <i className="dot" />}
@@ -611,7 +728,7 @@ export default function Operator() {
 
       {(modal === 'new' || modal === 'edit') && (
         <SongEditor
-          song={modal === 'edit' ? song : null}
+          song={modal === 'edit' ? editTarget : null}
           onSave={save}
           onDelete={remove}
           onClose={() => setModal(null)}
@@ -622,9 +739,9 @@ export default function Operator() {
       {modal === 'add-songs' && service.active && (
         <SongPicker service={service.active} onAdded={service.refresh} onClose={() => setModal(null)} />
       )}
-      {(modal === 'scripture-new' || (modal === 'scripture-edit' && isScripture)) && (
+      {(modal === 'scripture-new' || modal === 'scripture-edit') && (
         <ScriptureEditor
-          item={modal === 'scripture-edit' ? song : null}
+          item={modal === 'scripture-edit' ? editTarget : null}
           serviceName={service.active?.name}
           onSave={saveScripture}
           onClose={() => setModal(null)}

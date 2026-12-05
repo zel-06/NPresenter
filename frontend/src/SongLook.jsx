@@ -9,7 +9,7 @@ const KEYS = [
   'align', 'lineHeight', 'letterSpacing', 'textEffect',
 ]
 
-const pick = (look) => Object.fromEntries(KEYS.map((k) => [k, look[k]]))
+export const songLookPayload = (look) => Object.fromEntries(KEYS.map((key) => [key, look[key]]))
 
 // Compare what is visible, ignoring details that don't change the picture. A look saved before
 // text styles were included has no text keys, so it shows as different until it is updated.
@@ -26,7 +26,7 @@ const fingerprint = (l) =>
   )
 
 // "Save to song": the song brings this look with it every time it goes live, until changed.
-export default function SongLook({ target, look, onSave }) {
+export default function SongLook({ target, look, onSave, busy }) {
   const confirm = useConfirm()
 
   if (!target) {
@@ -41,16 +41,16 @@ export default function SongLook({ target, look, onSave }) {
       title: saved ? `Update the look for “${target.title}”?` : `Save this look for “${target.title}”?`,
       message:
         'The background (colour, picture or video) and the text style come back every time this song goes live, until you save a different look.',
-      confirmLabel: saved ? 'Update' : 'Save to song',
+      confirmLabel: saved ? 'Update design' : 'Save to Saved',
     })
-    if (ok) onSave(target, pick(look))
+    if (ok) onSave(target, songLookPayload(look))
   }
 
   const forget = async () => {
     const ok = await confirm({
       title: `Forget the saved look for “${target.title}”?`,
-      message: 'The song will use whatever look is showing when it goes live.',
-      confirmLabel: 'Forget',
+      message: 'The song will return to Library and use the current screen design when it goes live.',
+      confirmLabel: 'Move to Library',
       danger: true,
     })
     if (ok) onSave(target, null)
@@ -61,19 +61,19 @@ export default function SongLook({ target, look, onSave }) {
       <span className="songbg__text">
         <Icon name={matches ? 'check' : 'save'} size={14} />
         <span>
-          {matches ? 'Look saved for ' : saved ? 'Changed from the look saved for ' : 'No saved look for '}
+          {matches ? 'Design saved for ' : saved ? 'Unsaved design for ' : 'Preparing '}
           <b>{target.title}</b>
         </span>
       </span>
       <span className="songbg__btns">
         {!matches && (
-          <button type="button" className="btn btn--small btn--primary" onClick={save}>
-            <Icon name="save" size={13} /> {saved ? 'Update' : 'Save to song'}
+          <button type="button" className="btn btn--small btn--primary" onClick={save} disabled={busy}>
+            <Icon name="save" size={13} /> {saved ? 'Update design' : 'Save to Saved'}
           </button>
         )}
         {saved && (
-          <button type="button" className="btn btn--small btn--ghost" onClick={forget}>
-            Forget
+          <button type="button" className="btn btn--small btn--ghost" onClick={forget} disabled={busy}>
+            Move to Library
           </button>
         )}
       </span>

@@ -53,7 +53,7 @@ export default function RemoteQR({ onClose }) {
             <ol className="qr__steps">
               <li>Connect the phone to the same Wi-Fi as this computer.</li>
               <li>Scan the code with the phone camera.</li>
-              <li>Swipe the preview or tap Prev / Next to change slides.</li>
+              <li>Tap a slide card or use Prev / Next.</li>
             </ol>
             <p className="muted small">
               Won't load? Allow Node.js through Windows Firewall on private networks, or try the other network

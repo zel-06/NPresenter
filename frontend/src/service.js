@@ -40,57 +40,72 @@ const payload = (items) =>
 // server's live state, so the operator and every phone remote always see the same one.
 export function useService(notify, { state, send, connected }) {
   const [setlists, setSetlists] = useState([])
+  const [saving, setSaving] = useState(false)
+  const request = useRef(0)
+  const writing = useRef(false)
   const liveId = state.service?.id ?? null
   const active = setlists.find((s) => s.id === liveId) ?? null
 
   // A failed load is ignored: the library already shows the "cannot reach the API" message.
   const refresh = useCallback(
-    () =>
-      api
-        .listSetlists()
-        .then(setSetlists)
-        .catch(() => {}),
+    async () => {
+      const id = ++request.current
+      try {
+        const list = await api.listSetlists()
+        if (request.current === id && !writing.current) setSetlists(list)
+      } catch {
+        // The next service update can refresh the list again.
+      }
+    },
     [],
   )
 
   useEffect(() => {
-    api
-      .listSetlists()
-      .then(setSetlists)
-      .catch(() => {})
-  }, [])
+    refresh()
+  }, [refresh])
 
   const select = useCallback((id) => send({ action: 'service', id }), [send])
 
-  // Nothing chosen yet (fresh server start, or the chosen one was deleted): use the newest service.
-  // A service chosen or changed on another device: reload the list.
+  // Use the newest service when the presenter first connects without a selection.
   useEffect(() => {
     if (!connected) return
     if (!liveId && setlists.length) select(setlists[0].id)
-    else if (liveId && !setlists.some((s) => s.id === liveId)) refresh()
-  }, [connected, liveId, setlists, select, refresh])
+  }, [connected, liveId, setlists, select])
 
-  // Something was added to or removed from the service (maybe from a phone): reload the list.
-  const liveCount = state.service?.items.length
-  const lastCount = useRef(liveCount)
+  // Compare item contents and order so another device's reorder triggers a refresh too.
+  const liveService = JSON.stringify(state.service)
+  const previousService = useRef(liveService)
   useEffect(() => {
-    if (lastCount.current === liveCount) return
-    lastCount.current = liveCount
+    if (previousService.current === liveService || saving) return
+    previousService.current = liveService
     refresh()
-  }, [liveCount, refresh])
+  }, [liveService, refresh, saving])
 
   const replace = (setlist) => setSetlists((list) => list.map((s) => (s.id === setlist.id ? setlist : s)))
 
-  // Show the new order straight away, then save it. The server pushes the change to phones.
-  const commit = async (setlist, items) => {
-    replace({ ...setlist, items })
+  const writeItems = async (setlist, write, optimisticItems) => {
+    if (writing.current) return null
+    writing.current = true
+    ++request.current
+    setSaving(true)
+    if (optimisticItems) replace({ ...setlist, items: optimisticItems })
     try {
-      replace(await api.updateSetlist(setlist.id, { items: payload(items) }))
+      const saved = await write()
+      replace(saved)
+      return saved
     } catch (e) {
+      if (optimisticItems) replace(setlist)
       notify(e.message, 'error')
-      refresh()
+      return null
+    } finally {
+      writing.current = false
+      setSaving(false)
     }
   }
+
+  // Show the new order straight away, then save it. The server pushes the change to phones.
+  const commit = (setlist, items) =>
+    writeItems(setlist, () => api.updateSetlist(setlist.id, { items: payload(items) }), items)
 
   const create = async (name) => {
     try {
@@ -116,27 +131,23 @@ export function useService(notify, { state, send, connected }) {
   const addSong = async (song) => {
     const target = active ?? (await create(defaultServiceName()))
     if (!target) return
-    const item = { id: `new-${Date.now()}`, kind: 'song', song: song.id, title: song.title, artist: song.artist }
-    await commit(target, [...target.items, item])
-    notify(`Added “${song.title}” to ${target.name}`)
+    const saved = await writeItems(target, () => api.addSetlistItem(target.id, { song: song.id }))
+    if (saved) notify(`Added “${song.title}” to ${target.name}`)
   }
 
   // Returns the saved scripture item, or null.
   const addScripture = async ({ title, text }) => {
     if (!active) return null
-    try {
-      const setlist = await api.addSetlistItem(active.id, { kind: 'scripture', title, text })
-      replace(setlist)
-      notify(`Added ${title} to ${setlist.name}`)
-      return setlist.items[setlist.items.length - 1]
-    } catch (e) {
-      notify(e.message, 'error')
-      return null
-    }
+    const setlist = await writeItems(active, () => api.addSetlistItem(active.id, { kind: 'scripture', title, text }))
+    if (!setlist) return null
+    notify(`Added ${title} to ${setlist.name}`)
+    return setlist.items[setlist.items.length - 1]
   }
 
-  const updateScripture = (itemId, { title, text }) =>
-    commit(active, active.items.map((i) => (i.id === itemId ? { ...i, title, text } : i)))
+  const updateScripture = (itemId, { title, text }) => {
+    const setlist = setlists.find((entry) => entry.items.some((item) => item.id === itemId))
+    return setlist && commit(setlist, setlist.items.map((item) => (item.id === itemId ? { ...item, title, text } : item)))
+  }
 
   const move = (index, delta) => {
     const items = [...active.items]
@@ -148,5 +159,5 @@ export function useService(notify, { state, send, connected }) {
 
   const removeAt = (index) => commit(active, active.items.filter((_, i) => i !== index))
 
-  return { setlists, active, select, create, remove, addSong, addScripture, updateScripture, move, removeAt, refresh }
+  return { setlists, active, saving, select, create, remove, addSong, addScripture, updateScripture, move, removeAt, refresh }
 }

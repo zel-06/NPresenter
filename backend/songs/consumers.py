@@ -16,7 +16,21 @@ class LiveConsumer(JsonWebsocketConsumer):
         async_to_sync(self.channel_layer.group_discard)(live.GROUP, self.channel_name)
 
     def receive_json(self, content, **kwargs):
-        live.apply_and_broadcast(content)
+        if not isinstance(content, dict):
+            return
+        request_id = content.get("requestId")
+        state = live.apply(content)
+        if state is not None:
+            live.broadcast(state, reply=(self.channel_name, request_id))
+        elif request_id is not None:
+            rejected = content.get("action") in ("cue", "goto") or (
+                content.get("action") == "next" and live._target_id(content) is not None
+            )
+            self.send_json({"type": "ack", "requestId": request_id, "rejected": rejected})
 
     def live_state(self, event):
-        self.send_json({"type": "state", "state": event["state"]})
+        payload = {"type": "state", "state": event["state"]}
+        reply = event.get("reply")
+        if reply and reply[0] == self.channel_name:
+            payload["requestId"] = reply[1]
+        self.send_json(payload)

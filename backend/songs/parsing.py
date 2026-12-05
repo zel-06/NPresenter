@@ -1,4 +1,5 @@
 import re
+from textwrap import wrap
 
 SECTION_WORDS = (
     "verse", "chorus", "pre-chorus", "prechorus", "bridge", "intro", "outro",
@@ -48,6 +49,7 @@ def format_for_slides(raw, lines_per_slide=2):
 
 
 SCRIPTURE_SLIDE_CHARS = 260
+NUMBERED_VERSE = re.compile(r"(?m)^(?=[^\S\n]*\d{1,3}[.)]?[^\S\n]+\S)")
 
 
 def _split_long(block, limit=SCRIPTURE_SLIDE_CHARS):
@@ -55,26 +57,29 @@ def _split_long(block, limit=SCRIPTURE_SLIDE_CHARS):
     if len(block) <= limit:
         return [block]
     chunks, current = [], ""
-    for part in re.split(r"(?<=[.!?;:])\s+", block):
-        if current and len(current) + 1 + len(part) > limit:
-            chunks.append(current)
-            current = part
-        else:
-            current = f"{current} {part}".strip()
+    for sentence in re.split(r"(?<=[.!?;:])\s+", block):
+        for part in wrap(sentence, limit, break_on_hyphens=False):
+            if current and len(current) + 1 + len(part) > limit:
+                chunks.append(current)
+                current = part
+            else:
+                current = f"{current} {part}".strip()
     if current:
         chunks.append(current)
     return chunks
 
 
 def scripture_slides(reference, text):
-    """Blank lines separate slides; long paragraphs are split. Every slide carries the reference."""
+    """Blank lines and numbered verses mark breaks. Long verses continue on a new slide."""
     slides = []
     for block in re.split(r"\n\s*\n", (text or "").replace("\r\n", "\n").strip()):
         block = block.strip()
         if not block:
             continue
-        for chunk in _split_long(block):
-            slides.append({"index": len(slides), "label": reference, "group": "scripture", "text": chunk})
+        for verse in NUMBERED_VERSE.split(block):
+            for chunk in _split_long(verse.strip()):
+                if chunk:
+                    slides.append({"index": len(slides), "label": reference, "group": "scripture", "text": chunk})
     return slides
 
 

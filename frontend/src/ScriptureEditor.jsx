@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from './api'
 import { useConfirm } from './dialog'
 import { Icon } from './icons'
 
@@ -8,8 +9,27 @@ export default function ScriptureEditor({ item, serviceName, onSave, onClose }) 
   const [text, setText] = useState(item?.text ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [preview, setPreview] = useState(null)
   const confirm = useConfirm()
   const dirty = title !== (item?.title ?? '') || text !== (item?.text ?? '')
+  const currentPreview = preview?.title === title && preview.text === text ? preview : null
+
+  useEffect(() => {
+    if (!text.trim()) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const { slides } = await api.previewScripture(title, text, controller.signal)
+        setPreview({ title, text, slides })
+      } catch {
+        if (!controller.signal.aborted) setPreview({ title, text, error: 'Preview unavailable.' })
+      }
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [title, text])
 
   const close = async () => {
     if (
@@ -22,11 +42,17 @@ export default function ScriptureEditor({ item, serviceName, onSave, onClose }) 
 
   const submit = async (e) => {
     e.preventDefault()
+    if (saving) return
     if (!title.trim()) return setError('Type the reference, for example John 3:16-17.')
     if (!text.trim()) return setError('Type or paste the verses.')
     setSaving(true)
-    const ok = await onSave({ title: title.trim(), text: text.trim() })
-    if (!ok) setSaving(false)
+    setError('')
+    try {
+      if (!(await onSave({ title: title.trim(), text: text.trim() }))) setSaving(false)
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
   }
 
   return (
@@ -56,17 +82,26 @@ export default function ScriptureEditor({ item, serviceName, onSave, onClose }) 
           Reference
           <input autoFocus placeholder="John 3:16-17 (NIV)" value={title} onChange={(e) => setTitle(e.target.value)} />
         </label>
-        <label className="editor__lyrics">
-          <span>Verses</span>
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={'For God so loved the world that he gave his one and only Son...\n\nFor God did not send his Son into the world to condemn the world...'}
-          />
-        </label>
-        <p className="editor__hint">
-          A blank line starts a new slide. Long paragraphs are split automatically. The reference shows on every slide.
-        </p>
+        <div className="verse-editor">
+          <label className="editor__lyrics">
+            <span>Verses</span>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={20000}
+              placeholder={'16 For God so loved the world...\n17 For God did not send his Son into the world...'}
+            />
+          </label>
+          <section className="verse-preview" aria-label="Slide preview">
+            <strong>{currentPreview?.slides ? `${currentPreview.slides.length} slides` : 'Slide preview'}</strong>
+            {text.trim() && currentPreview?.slides ? (
+              <ol>{currentPreview.slides.map((slide) => <li key={slide.index}>{slide.text}</li>)}</ol>
+            ) : (
+              <p>{text.trim() ? currentPreview?.error || 'Splitting verses…' : 'Paste verses to preview the slides.'}</p>
+            )}
+          </section>
+        </div>
+        <p className="editor__hint">Blank lines and numbered verses start new slides. Long verses split automatically.</p>
         {error && <p className="editor__error">{error}</p>}
         <div className="editor__foot">
           <span className="spacer" />

@@ -37,13 +37,13 @@ const SAMPLE = 'Amazing grace'
 
 const fileTitle = (name) => name.replace(/\.[^.]+$/, '')
 
-// Everything about how the lyrics look. Each change goes live on every screen at once.
+// Typography for a design preview or the live screen.
 export default function TextPanel({ look, setLook, media }) {
   const confirm = useConfirm()
   const reset = async () => {
     const ok = await confirm({
       title: 'Reset the text style?',
-      message: 'Font, weight, colour, alignment, effect and spacing go back to the defaults, on screen straight away.',
+      message: 'Restore the default font, weight, colour, alignment, effect and spacing.',
       confirmLabel: 'Reset',
     })
     if (ok) setLook(TEXT_DEFAULTS)
@@ -52,7 +52,7 @@ export default function TextPanel({ look, setLook, media }) {
   return (
     <div className="look">
       <label>
-        Size
+        Max size
         <input
           type="range"
           min="2.5"

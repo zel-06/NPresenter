@@ -122,7 +122,7 @@ Click **Remote** in the operator screen and scan the QR code with a phone on the
 
 - **Screen buttons**: the bar under the header has a clock and **Clear**, **Black** and **Logo**, the same as
   on the operator screen. Pressing Black or Logo again turns it off.
-- **Slides**: tap Prev / Next, swipe the preview, or tap a slide in the list. **Prev song / Next song**
+- **Slides**: tap a slide card or use Prev / Next. **Prev song / Next song**
   step through the service plan.
 - **Songs**: pick a song or scripture from the service plan (or switch to another service), or search
   **All songs**. In the service plan, **+ Song** opens the library to add songs (tick several to add them

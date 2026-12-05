@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { Icon } from './icons'
 
@@ -9,35 +9,51 @@ export default function OnlineSearch({ onImported, onClose }) {
   const [linesPerSlide, setLinesPerSlide] = useState(2)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const activeRequest = useRef(null)
+
+  useEffect(() => () => activeRequest.current?.abort(), [])
+
+  const beginRequest = (status) => {
+    activeRequest.current?.abort()
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setBusy(status)
+    setError('')
+    return controller.signal
+  }
 
   const search = async (e) => {
     e.preventDefault()
-    if (query.trim().length < 2) return
-    setBusy('search')
-    setError('')
+    if (query.trim().length < 2 || busy === 'import') return
+    const signal = beginRequest('search')
+    setResults(null)
     setPicked(null)
     try {
-      setResults(await api.searchOnline(query.trim()))
+      const list = await api.searchOnline(query.trim(), signal)
+      if (!signal.aborted) setResults(list)
     } catch (err) {
-      setError(err.message)
+      if (!signal.aborted) setError(err.message)
+    } finally {
+      if (!signal.aborted) setBusy('')
     }
-    setBusy('')
   }
 
   // Fallback-source results arrive without lyrics; load them when opened.
   const pick = async (r) => {
+    if (busy === 'import') return
     setPicked(r)
-    setError('')
+    const signal = beginRequest(r.lyrics ? '' : 'lyrics')
     if (r.lyrics) return
-    setBusy('lyrics')
     try {
-      const full = await api.onlineTrack(r.id)
+      const full = await api.onlineTrack(r.id, signal)
+      if (signal.aborted) return
       setResults((list) => list.map((x) => (x.id === r.id ? full : x)))
       setPicked((p) => (p?.id === r.id ? full : p))
     } catch (err) {
-      setError(err.message)
+      if (!signal.aborted) setError(err.message)
+    } finally {
+      if (!signal.aborted) setBusy('')
     }
-    setBusy('')
   }
 
   const importSong = async () => {
@@ -69,7 +85,7 @@ export default function OnlineSearch({ onImported, onClose }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button className="btn btn--primary" disabled={busy === 'search'}>
+          <button className="btn btn--primary" disabled={busy === 'search' || busy === 'import'}>
             {busy === 'search' ? 'Searching' : 'Search'}
           </button>
         </form>

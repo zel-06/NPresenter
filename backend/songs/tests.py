@@ -35,6 +35,17 @@ class LiveStateTests(TestCase):
         self.assertIsNone(live.apply({"action": "next"}))  # already last
         self.assertEqual(live.apply({"action": "prev"})["index"], 1)
 
+    def test_fast_selection_reuses_loaded_slides_and_applies_each_next(self):
+        other = Song.objects.create(title="Next song", lyrics="first\n\nsecond\n\nthird")
+        live.apply({"action": "goto", "song_id": self.song.id, "index": 1})
+        first = live.apply({"action": "next", "song_id": other.id})
+        self.assertEqual((first["song"]["id"], first["index"]), (other.id, 0))
+        with self.assertNumQueries(0):
+            second = live.apply({"action": "next", "song_id": other.id})
+            third = live.apply({"action": "goto", "song_id": other.id, "index": 2})
+        self.assertEqual((second["index"], third["index"]), (1, 2))
+        self.assertLess(second["revision"], third["revision"])
+
     def test_black_toggles_back_to_live(self):
         live.apply({"action": "goto", "song_id": self.song.id, "index": 0})
         self.assertEqual(live.apply({"action": "black"})["mode"], "black")
@@ -381,10 +392,15 @@ class ScriptureTests(TestCase):
         self.assertEqual(res.status_code, 400)
 
     def test_long_passage_is_split(self):
-        long_text = " ".join(["This is one sentence of the passage."] * 20)
+        long_text = "16 " + " ".join(["a verse without punctuation"] * 24) + "\n17 The next verse."
         item = self.add_scripture(long_text).data["items"][1]
         self.assertGreater(len(item["slides"]), 2)
         self.assertTrue(all(len(sl["text"]) <= 260 for sl in item["slides"]))
+        self.assertEqual(item["slides"][-1]["text"], "17 The next verse.")
+        preview = self.client.post("/api/format/", {
+            "kind": "scripture", "title": item["title"], "text": long_text,
+        }, format="json")
+        self.assertEqual(preview.data["slides"], item["slides"])
 
     def test_reorder_keeps_ids_and_live_scripture_follows_edits(self):
         items = self.add_scripture().data["items"]
@@ -425,6 +441,9 @@ class SongBackgroundTests(TestCase):
         }}, format="json")
         self.assertEqual(res.status_code, 200)
         saved = res.data["background"]
+        backgrounds = {song["id"]: song["background"] for song in self.client.get("/api/songs/").data}
+        self.assertEqual(backgrounds[self.a.id], saved)
+        self.assertIsNone(backgrounds[self.b.id])
         self.assertEqual((saved["fontSize"], saved["textColor"], saved["align"]), (20, "#ffee00", "left"))  # cleaned
         self.assertNotIn("mediaPaused", saved)  # pausing a video is not part of a song's look
         s = live.apply({"action": "goto", "song_id": self.a.id, "index": 0})

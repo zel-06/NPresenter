@@ -19,18 +19,20 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  listSongs: (q = '') => request(`/songs/${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  getSong: (id) => request(`/songs/${id}/`),
+  listSongs: (q = '', signal) => request(`/songs/${q ? `?q=${encodeURIComponent(q)}` : ''}`, { signal }),
+  getSong: (id, signal) => request(`/songs/${id}/`, { signal }),
   createSong: (data) => request('/songs/', { method: 'POST', body: JSON.stringify(data) }),
   updateSong: (id, data) => request(`/songs/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSong: (id) => request(`/songs/${id}/`, { method: 'DELETE' }),
   network: () => request('/network/'),
-  searchOnline: (q) => request(`/online/search/?q=${encodeURIComponent(q)}`),
-  onlineTrack: (id) => request(`/online/track/?id=${encodeURIComponent(id)}`),
+  searchOnline: (q, signal) => request(`/online/search/?q=${encodeURIComponent(q)}`, { signal }),
+  onlineTrack: (id, signal) => request(`/online/track/?id=${encodeURIComponent(id)}`, { signal }),
   importOnline: (id, linesPerSlide) =>
     request('/online/import/', { method: 'POST', body: JSON.stringify({ id, lines_per_slide: linesPerSlide }) }),
   formatLyrics: (lyrics, linesPerSlide) =>
     request('/format/', { method: 'POST', body: JSON.stringify({ lyrics, lines_per_slide: linesPerSlide }) }),
+  previewScripture: (title, text, signal) =>
+    request('/format/', { method: 'POST', body: JSON.stringify({ kind: 'scripture', title, text }), signal }),
   exportSongs: () => request('/songs/export/'),
   importSongs: (data) => request('/songs/import/', { method: 'POST', body: JSON.stringify(data) }),
   listSetlists: () => request('/setlists/'),

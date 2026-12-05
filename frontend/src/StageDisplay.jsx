@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { APP_NAME } from './brand'
-import { timeText, useClock } from './clock'
+import ScreenClock from './ScreenClock'
+import FittedText from './FittedText'
 import { liveSlide, useLive } from './live'
 
 const MODE_NOTE = { clear: 'Screen cleared', black: 'Black screen', logo: 'Logo on screen' }
@@ -8,7 +9,6 @@ const MODE_NOTE = { clear: 'Screen cleared', black: 'Black screen', logo: 'Logo 
 // Confidence monitor for the worship team: big current lyric, the next one, and a clock.
 export default function StageDisplay() {
   const { state, connected } = useLive()
-  const now = useClock()
   const slide = liveSlide(state)
   const slides = state.song?.slides ?? []
   const next = slides[(state.index ?? -1) + 1]
@@ -37,7 +37,7 @@ export default function StageDisplay() {
           </span>
         )}
         <span className={`status status--${state.mode}`}>{state.mode.toUpperCase()}</span>
-        <time className="sd__clock">{timeText(now, true)}</time>
+        <ScreenClock className="sd__clock" seconds />
       </header>
 
       <section className="sd__now">
@@ -45,12 +45,12 @@ export default function StageDisplay() {
           {isMessage ? 'Message' : slide?.label || 'Now'}
           {off && MODE_NOTE[state.mode] && <em> · {MODE_NOTE[state.mode]}</em>}
         </span>
-        <div className={`sd__text ${off ? 'is-off' : ''}`}>{nowText}</div>
+        <FittedText className={`sd__text ${off ? 'is-off' : ''}`}>{nowText}</FittedText>
       </section>
 
       <section className="sd__next">
         <span className="sd__tag">Next{next?.label && ` · ${next.label}`}</span>
-        <div className="sd__text sd__text--next">{next?.text ?? (state.song ? 'End of song' : '')}</div>
+        <FittedText className="sd__text sd__text--next">{next?.text ?? (state.song ? 'End of song' : '')}</FittedText>
       </section>
     </div>
   )

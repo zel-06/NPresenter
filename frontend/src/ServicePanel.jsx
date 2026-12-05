@@ -4,7 +4,7 @@ import { defaultServiceName, itemMatches } from './service'
 
 // openSong: the song or scripture open in the slide grid; liveSong: what is on screen.
 export default function ServicePanel({ service, openSong, liveSong, onOpenItem, onAddSongs, onAddScripture }) {
-  const { setlists, active } = service
+  const { setlists, active, saving } = service
   const confirm = useConfirm()
   const prompt = usePrompt()
 
@@ -62,7 +62,7 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
 
       <ol className="svc__list">
         {active?.items.map((it, i) => (
-          <li key={`${it.id}-${i}`} className={`svc__item ${itemMatches(it, openSong) ? 'is-selected' : ''}`}>
+          <li key={it.id} className={`svc__item ${itemMatches(it, openSong) ? 'is-selected' : ''}`}>
             <button className="svc__open" onClick={() => onOpenItem(it)}>
               <span className={`svc__num ${it.kind === 'scripture' ? 'svc__num--scripture' : ''}`}>
                 {it.kind === 'scripture' ? <Icon name="book" size={12} /> : i + 1}
@@ -76,19 +76,19 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
               </span>
             </button>
             <span className="svc__tools">
-              <button className="icon-btn" title="Move up" aria-label="Move up" disabled={i === 0} onClick={() => service.move(i, -1)}>
+              <button className="icon-btn" title="Move up" aria-label="Move up" disabled={saving || i === 0} onClick={() => service.move(i, -1)}>
                 <Icon name="up" size={14} />
               </button>
               <button
                 className="icon-btn"
                 title="Move down"
                 aria-label="Move down"
-                disabled={i === active.items.length - 1}
+                disabled={saving || i === active.items.length - 1}
                 onClick={() => service.move(i, 1)}
               >
                 <Icon name="down" size={14} />
               </button>
-              <button className="icon-btn icon-btn--danger" title="Remove from service" aria-label="Remove" onClick={() => removeItem(it, i)}>
+              <button className="icon-btn icon-btn--danger" title="Remove from service" aria-label="Remove" disabled={saving} onClick={() => removeItem(it, i)}>
                 <Icon name="x" size={14} />
               </button>
             </span>
@@ -102,12 +102,13 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
 
       {active && (
         <div className="svc__foot">
-          <button className="btn btn--small" onClick={onAddSongs}>
+          <button className="btn btn--small" onClick={onAddSongs} disabled={saving}>
             <Icon name="plus" size={14} /> Add song
           </button>
-          <button className="btn btn--small" onClick={onAddScripture}>
+          <button className="btn btn--small" onClick={onAddScripture} disabled={saving}>
             <Icon name="book" size={14} /> Scripture
           </button>
+          {saving && <span className="muted" role="status">Saving…</span>}
         </div>
       )}
     </div>

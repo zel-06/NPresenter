@@ -11,12 +11,11 @@ const TYPES = [
 ]
 
 // Preset backgrounds, the operator's own colour or gradient, and uploaded pictures and videos.
-// Every change goes live at once.
 export default function BackgroundPicker({ look, setLook, media, onRestart }) {
   const custom = { ...CUSTOM_DEFAULT, ...look.custom }
   const isCustom = look.background === 'custom'
   const dim = Number(look.dim) || 0
-  // Send only what changed; the server merges it into the current custom background.
+  // Send only the custom settings that changed.
   const setCustom = (patch) => setLook({ background: 'custom', custom: patch })
 
   return (
@@ -252,18 +251,22 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
           {current.kind === 'video' && (
             <>
               <span className="spacer" />
-              <button
-                type="button"
-                className="icon-btn"
-                title={look.mediaPaused ? 'Play video' : 'Pause video'}
-                aria-label={look.mediaPaused ? 'Play video' : 'Pause video'}
-                onClick={() => setLook({ mediaPaused: !look.mediaPaused })}
-              >
-                <Icon name={look.mediaPaused ? 'play' : 'pause'} />
-              </button>
-              <button type="button" className="icon-btn" title="Restart video" aria-label="Restart video" onClick={onRestart}>
-                <Icon name="restart" />
-              </button>
+              {onRestart && (
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={look.mediaPaused ? 'Play video' : 'Pause video'}
+                    aria-label={look.mediaPaused ? 'Play video' : 'Pause video'}
+                    onClick={() => setLook({ mediaPaused: !look.mediaPaused })}
+                  >
+                    <Icon name={look.mediaPaused ? 'play' : 'pause'} />
+                  </button>
+                  <button type="button" className="icon-btn" title="Restart video" aria-label="Restart video" onClick={onRestart}>
+                    <Icon name="restart" />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={`icon-btn ${look.mediaSound ? 'is-on' : ''}`}

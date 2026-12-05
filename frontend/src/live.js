@@ -38,7 +38,13 @@ export const EMPTY_STATE = {
 export function useLive() {
   const [state, setState] = useState(EMPTY_STATE)
   const [connected, setConnected] = useState(false)
+  const [pending, setPending] = useState(null)
+  const [issue, setIssue] = useState('')
   const ws = useRef(null)
+  const ready = useRef(false)
+  const sequence = useRef(0)
+  const inFlight = useRef(null)
+  const deadline = useRef(null)
 
   useEffect(() => {
     let stopped = false
@@ -47,33 +53,71 @@ export function useLive() {
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
       const sock = new WebSocket(`${proto}://${window.location.host}/ws/live/`)
       ws.current = sock
+      let revision = -1
       // "connected" means the server's state has arrived, not just that the socket opened.
       sock.onmessage = (e) => {
+        if (stopped || ws.current !== sock) return
         const msg = JSON.parse(e.data)
-        if (msg.type === 'state') {
+        if (msg.type === 'state' && (msg.state.revision ?? revision) >= revision) {
+          revision = msg.state.revision ?? revision
           // Fill in look keys an older server doesn't send.
           setState({ ...msg.state, look: { ...EMPTY_STATE.look, ...msg.state.look } })
+          ready.current = true
           setConnected(true)
+        }
+        if (inFlight.current !== null && msg.requestId === inFlight.current) {
+          inFlight.current = null
+          clearTimeout(deadline.current)
+          setPending(null)
+          if (msg.rejected) setIssue('The presenter could not load that selection.')
         }
       }
       sock.onclose = () => {
+        if (stopped || ws.current !== sock) return
+        ready.current = false
         setConnected(false)
-        if (!stopped) retry = setTimeout(connect, 1000)
+        if (inFlight.current !== null) setIssue('Connection lost before the presenter confirmed the command.')
+        inFlight.current = null
+        clearTimeout(deadline.current)
+        setPending(null)
+        retry = setTimeout(connect, 1000)
       }
     }
     connect()
     return () => {
       stopped = true
+      ready.current = false
       clearTimeout(retry)
+      clearTimeout(deadline.current)
       ws.current?.close()
     }
   }, [])
 
   const send = useCallback((msg) => {
-    if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify(msg))
+    const socket = ws.current
+    if (!ready.current || socket?.readyState !== WebSocket.OPEN) {
+      setIssue('Presenter disconnected. Try again when it reconnects.')
+      return false
+    }
+    if (msg.action === 'look') {
+      socket.send(JSON.stringify(msg))
+      return true
+    }
+    const requestId = ++sequence.current
+    socket.send(JSON.stringify({ ...msg, requestId }))
+    setIssue('')
+    setPending(msg)
+    inFlight.current = requestId
+    clearTimeout(deadline.current)
+    deadline.current = setTimeout(() => {
+      inFlight.current = null
+      setPending(null)
+      setIssue('Still waiting for the presenter. Check the live screen before trying again.')
+    }, 6000)
+    return true
   }, [])
 
-  return { state, send, connected }
+  return { state, send, connected, pending, issue }
 }
 
 export function liveSlide(state) {

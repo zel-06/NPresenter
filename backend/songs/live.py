@@ -70,6 +70,7 @@ SONG_LOOK_KEYS = LOOK_KEYS - {"mediaPaused"}
 
 _lock = threading.Lock()
 _state = {
+    "revision": 0,
     "song": None,  # {"id", "title", "slides"}
     "index": None,  # None when a song is cued but no slide shown yet
     "mode": "clear",  # "live" | "clear" | "black" | "logo" | "message"
@@ -254,13 +255,49 @@ def _forget_media(look, media_id):
     return changed
 
 
+def _target_id(msg):
+    item_id = msg.get("item_id")
+    if item_id is not None:
+        return f"scripture-{item_id}" if _is_number(item_id) else None
+    song_id = msg.get("song_id")
+    return song_id if _is_number(song_id) else None
+
+
+def _set_slide(state, song, action, index):
+    state["song"] = song
+    if action == "cue":
+        state["index"] = None
+        if state["mode"] == "live":
+            state["mode"] = "clear"
+    else:
+        state["index"] = _clamp(index, song)
+        state["mode"] = "live"
+
+
+def _changed(state):
+    state["revision"] += 1
+    return copy.deepcopy(state)
+
+
 def apply(msg):
     """Apply one command from a client. Returns the new state, or None if nothing changed."""
     action = msg.get("action")
-    loaded = service = song_look = None
+    loaded = service = song_look = reload_target = None
     resolved = {}
     # Query outside the lock.
-    if action in ("goto", "cue"):
+    target_id = _target_id(msg)
+    targeted_next = action == "next" and target_id is not None
+    if action in ("goto", "cue") or targeted_next:
+        # Slide taps for the loaded item use its in-memory slides. Editing it
+        # refreshes those slides through the existing reload actions.
+        with _lock:
+            current = _state["song"]
+            if current and current["id"] == target_id:
+                index = msg.get("index", 0)
+                if targeted_next:
+                    index = 0 if _state["index"] is None else _state["index"] + 1
+                _set_slide(_state, current, action, index)
+                return _changed(_state)
         loaded = _load_target(msg)
         song_look = _song_look(loaded)
     elif action == "reload":
@@ -269,6 +306,7 @@ def apply(msg):
         current = _state["song"]
         if not current or current.get("kind") != "scripture":
             return None
+        reload_target = current["id"]
         loaded = _load_item(current["item"])
     elif action == "service":
         service = _load_service(msg.get("id"))
@@ -278,27 +316,25 @@ def apply(msg):
         current = _state["service"]
         if not current or msg.get("id") not in (None, current["id"]):
             return None
-        service = _load_service(current["id"])
+        reload_target = current["id"]
+        service = _load_service(reload_target)
 
     with _lock:
         s = _state
-        if action in ("goto", "cue"):
+        if action in ("goto", "cue") or targeted_next:
             if loaded is None or not loaded["slides"]:
                 return None
             switching = not s["song"] or s["song"]["id"] != loaded["id"]
-            s["song"] = loaded
-            if action == "goto":
-                s["index"] = _clamp(msg.get("index", 0), loaded)
-                s["mode"] = "live"
-            else:
-                # Load without showing it; Next or a slide tap puts it on screen.
-                s["index"] = None
-                if s["mode"] == "live":
-                    s["mode"] = "clear"
+            index = msg.get("index", 0)
+            if targeted_next:
+                index = 0 if switching or s["index"] is None else s["index"] + 1
+            _set_slide(s, loaded, action, index)
             # A song with a saved look brings it along when it goes up.
             if switching and song_look:
                 _apply_look(s["look"], *song_look)
         elif action == "scripture_reload":
+            if not s["song"] or s["song"]["id"] != reload_target:
+                return None
             if loaded is None or not loaded["slides"]:
                 s["song"], s["index"] = None, None
                 if s["mode"] == "live":
@@ -309,6 +345,8 @@ def apply(msg):
                     s["index"] = _clamp(s["index"], loaded)
         elif action in ("next", "prev"):
             if not s["song"] or not s["song"]["slides"]:
+                return None
+            if target_id is not None and target_id != s["song"]["id"]:
                 return None
             step = 1 if action == "next" else -1
             start = -1 if s["index"] is None else s["index"]
@@ -337,6 +375,10 @@ def apply(msg):
             if not _forget_media(s["look"], msg.get("id")):
                 return None
         elif action in ("service", "service_reload"):
+            if action == "service_reload" and (not s["service"] or s["service"]["id"] != reload_target):
+                return None
+            if s["service"] == service:
+                return None
             s["service"] = service
         elif action == "reload":
             if not s["song"] or s["song"]["id"] != msg.get("song_id"):
@@ -351,11 +393,11 @@ def apply(msg):
                     s["index"] = _clamp(s["index"], loaded)
         else:
             return None
-        return copy.deepcopy(s)
+        return _changed(s)
 
 
-def broadcast(state):
-    async_to_sync(get_channel_layer().group_send)(GROUP, {"type": "live.state", "state": state})
+def broadcast(state, reply=None):
+    async_to_sync(get_channel_layer().group_send)(GROUP, {"type": "live.state", "state": state, "reply": reply})
 
 
 def apply_and_broadcast(msg):

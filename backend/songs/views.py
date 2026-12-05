@@ -12,7 +12,7 @@ from rest_framework.response import Response
 
 from . import live, media, online
 from .models import Media, Setlist, SetlistItem, Song
-from .parsing import format_for_slides
+from .parsing import format_for_slides, scripture_slides
 from .serializers import MediaSerializer, SetlistSerializer, SongListSerializer, SongSerializer, clean_items
 
 
@@ -227,6 +227,10 @@ def network(request):
 @api_view(["POST"])
 def format_lyrics(request):
     """Re-flow pasted lyrics into slides of N lines (used by the song editor)."""
+    if request.data.get("kind") == "scripture":
+        title = str(request.data.get("title") or "").strip()[:200]
+        text = str(request.data.get("text") or "").strip()[:20000]
+        return Response({"slides": scripture_slides(title, text)})
     try:
         lines = int(request.data.get("lines_per_slide", 2))
     except (TypeError, ValueError):

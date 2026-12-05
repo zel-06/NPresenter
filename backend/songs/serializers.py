@@ -29,7 +29,7 @@ class SongSerializer(serializers.ModelSerializer):
 class SongListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Song
-        fields = ["id", "title", "artist"]
+        fields = ["id", "title", "artist", "background"]
 
 
 def item_data(item):

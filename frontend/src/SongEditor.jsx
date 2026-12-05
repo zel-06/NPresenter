@@ -47,6 +47,7 @@ export default function SongEditor({ song, onSave, onDelete, onClose }) {
 
   const submit = async (e) => {
     e.preventDefault()
+    if (saving) return
     if (!title.trim()) return setError('Title is required.')
     setSaving(true)
     try {
@@ -91,7 +92,8 @@ export default function SongEditor({ song, onSave, onDelete, onClose }) {
 
   const split = async () => {
     try {
-      setLyrics((await api.formatLyrics(lyrics, linesPerSlide)).lyrics)
+      const formatted = (await api.formatLyrics(lyrics, linesPerSlide)).lyrics
+      setLyrics((current) => current === lyrics ? formatted : current)
       setError('')
     } catch (err) {
       setError(err.message)
@@ -171,7 +173,8 @@ export default function SongEditor({ song, onSave, onDelete, onClose }) {
           />
         </label>
         <p className="editor__hint">
-          Blank line = new slide. A line like <code>[Chorus]</code> or <code>Verse 2</code> labels the slides below it.
+          Blank lines start new slides. <code>[Chorus]</code> or <code>Verse 2</code> labels the slides below it.
+          {song && !song.background && ' Saving this edit also saves the screen design.'}{' '}
           Press <kbd>Ctrl</kbd> <kbd>S</kbd> to save.
         </p>
         {error && <p className="editor__error">{error}</p>}
@@ -188,7 +191,7 @@ export default function SongEditor({ song, onSave, onDelete, onClose }) {
           <span className="spacer" />
           <button type="button" className="btn" onClick={close}>Cancel</button>
           <button type="submit" className="btn btn--primary" disabled={saving}>
-            {saving ? 'Saving' : 'Save song'}
+            {saving ? 'Saving' : song && !song.background ? 'Save to Saved' : 'Save song'}
           </button>
         </div>
       </form>

@@ -1,34 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from './api'
 import { useConfirm, useNotify } from './dialog'
 import { Icon } from './icons'
+import { useSongSearch } from './songSearch'
 
 // Choose songs from the library to add to a service. Tap a song to add it straight away, or
 // tick several and add them together. Used by the operator and the phone remote.
 // askBeforeDuplicate: ask before adding a song that is already in the service (off on the remote).
 export default function SongPicker({ service, onAdded, onClose, askBeforeDuplicate = true }) {
   const [query, setQuery] = useState('')
-  const [songs, setSongs] = useState(null)
-  const [error, setError] = useState('')
+  const { songs, error } = useSongSearch(query)
   // Ticked songs, in the order they were ticked. Kept whole, so a new search doesn't lose them.
   const [picked, setPicked] = useState([])
   const [busy, setBusy] = useState(false)
   const confirm = useConfirm()
   const notify = useNotify()
   const inService = new Set(service.items.filter((i) => i.kind !== 'scripture').map((i) => i.song))
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      api
-        .listSongs(query.trim())
-        .then((list) => {
-          setSongs(list)
-          setError('')
-        })
-        .catch(() => setError('Cannot reach the presenter.'))
-    }, 200)
-    return () => clearTimeout(t)
-  }, [query])
 
   // Songs are added one at a time, in order: each request appends to the end of the service.
   const add = async (list) => {

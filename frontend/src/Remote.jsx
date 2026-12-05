@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { APP_NAME } from './brand'
-import { timeText, useClock } from './clock'
+import ScreenClock from './ScreenClock'
 import { useNotify } from './dialog'
 import Footer from './Footer'
 import { BrandMark, Icon } from './icons'
@@ -9,8 +9,8 @@ import ScriptureEditor from './ScriptureEditor'
 import { itemMatches, itemTarget, songTarget } from './service'
 import SongEditor from './SongEditor'
 import SongPicker from './SongPicker'
-import Stage from './Stage'
-import { liveSlide, useLive } from './live'
+import { useSongSearch } from './songSearch'
+import { useLive } from './live'
 
 const MODE_NOTE = {
   clear: 'Screen is cleared.',
@@ -28,28 +28,27 @@ const SCREEN_ACTIONS = {
 // Phone remote: changes slides, controls the screen, and switches or adds songs and scriptures.
 // Every button acts straight away, with no "are you sure?" pop-ups.
 export default function Remote() {
-  const { state, send, connected } = useLive()
+  const { state, send, connected, pending, issue } = useLive()
   const [view, setView] = useState('slides') // 'slides' | 'songs'
   const [modal, setModal] = useState(null) // null | 'song' | 'scripture' | 'add-songs'
-  const now = useClock()
   const notify = useNotify()
-  const slide = liveSlide(state)
   const slides = state.song?.slides ?? []
   const service = state.service
   const listRef = useRef(null)
-  const touchX = useRef(null)
+  const canControlSlides = connected && pending?.action !== 'cue'
 
   useEffect(() => {
     document.title = `${APP_NAME} Remote`
   }, [])
 
   useEffect(() => {
-    listRef.current?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    listRef.current?.querySelector('.is-current')?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }, [state.index, state.song?.id, view])
 
   const go = (msg) => {
+    if (!send(msg)) return false
     navigator.vibrate?.(12)
-    send(msg)
+    return true
   }
 
   // Clear / Black / Logo; pressing Black or Logo again turns it off.
@@ -60,8 +59,7 @@ export default function Remote() {
 
   // Load a song or scripture with the screen cleared; Next or a slide tap then shows it.
   const cue = (item) => {
-    go({ action: 'cue', ...itemTarget(item) })
-    setView('slides')
+    if (go({ action: 'cue', ...itemTarget(item) })) setView('slides')
   }
 
   const selectService = (id) => go({ action: 'service', id })
@@ -95,17 +93,6 @@ export default function Remote() {
     }
   }
 
-  const onTouchStart = (e) => {
-    touchX.current = e.touches[0].clientX
-  }
-  const onTouchEnd = (e) => {
-    if (touchX.current == null) return
-    const dx = e.changedTouches[0].clientX - touchX.current
-    touchX.current = null
-    if (dx < -50) go({ action: 'next' })
-    else if (dx > 50) go({ action: 'prev' })
-  }
-
   const atStart = state.index == null || state.index <= 0
   const atEnd = state.index != null && state.index >= slides.length - 1
 
@@ -130,12 +117,13 @@ export default function Remote() {
       </header>
 
       <div className="remote__ctl">
-        <time className="remote__clock">{timeText(now)}</time>
+        <ScreenClock className="remote__clock" />
         {Object.entries(SCREEN_ACTIONS).map(([action, info]) => (
           <button
             key={action}
             className={`btn ${state.mode === action ? 'is-on' : ''} ${action === 'black' && state.mode === 'black' ? 'is-warn' : ''}`}
             onClick={() => screen(action)}
+            disabled={!connected}
             aria-pressed={state.mode === action}
           >
             <Icon name={info.icon} /> {info.label}
@@ -155,44 +143,34 @@ export default function Remote() {
 
       {view === 'slides' ? (
         <>
-          <Stage
-            text={slide?.text}
-            label={slide?.label}
-            group={slide?.group}
-            mode={state.mode}
-            message={state.message}
-            look={state.look}
-            still
-            className="remote__stage"
-            onTouchStart={onTouchStart}
-            onTouchEnd={onTouchEnd}
-          />
           {state.mode !== 'live' && slides.length > 0 && (
             <p className="remote__note">{MODE_NOTE[state.mode]} Tap Next or a slide to show the lyrics.</p>
           )}
 
           {items.length > 0 && (servicePos >= 0 || nextItem) && (
             <div className="remote__songnav">
-              <button disabled={!prevItem} onClick={() => cue(prevItem)}>
+              <button disabled={!prevItem || !canControlSlides} onClick={() => cue(prevItem)}>
                 <Icon name="left" size={16} /> Prev song
               </button>
               <span>{servicePos >= 0 ? `${servicePos + 1} / ${items.length}` : 'Service'}</span>
-              <button disabled={!nextItem} onClick={() => cue(nextItem)} title={nextItem?.title}>
+              <button disabled={!nextItem || !canControlSlides} onClick={() => cue(nextItem)} title={nextItem?.title}>
                 {servicePos >= 0 ? 'Next song' : 'First song'} <Icon name="right" size={16} />
               </button>
             </div>
           )}
 
-          <ol className="remote__list" ref={listRef}>
+          <ol className="remote__grid" ref={listRef} aria-label="Slides">
             {slides.map((s) => (
               <li key={s.index}>
                 <button
-                  className={`remote__slide g-${s.group} ${s.index === state.index ? 'is-current' : ''}`}
+                  className={`remote__slide g-${s.group} ${s.index === state.index ? 'is-current' : ''} ${pending?.action === 'goto' && s.index === pending.index ? 'is-pending' : ''}`}
                   onClick={() => go({ action: 'goto', ...songTarget(state.song), index: s.index })}
+                  disabled={!canControlSlides}
+                  aria-current={s.index === state.index ? 'true' : undefined}
                 >
                   <span className="remote__label">
-                    {s.index + 1}
-                    {s.label && ` · ${s.label}`}
+                    <span className="remote__number">{s.index + 1}</span>
+                    <span className="remote__section">{s.label}</span>
                   </span>
                   <span className="remote__text">{s.text}</span>
                 </button>
@@ -225,17 +203,20 @@ export default function Remote() {
       )}
 
       <nav className="remote__nav">
-        <button className="remote__btn" disabled={!slides.length || atStart} onClick={() => go({ action: 'prev' })}>
+        <button className="remote__btn" disabled={!canControlSlides || !slides.length || atStart} onClick={() => go({ action: 'prev' })}>
           <Icon name="left" size={18} /> Prev
         </button>
         <button
           className="remote__btn remote__btn--next"
-          disabled={!slides.length || (atEnd && state.mode === 'live')}
+          disabled={!canControlSlides || !slides.length || (atEnd && state.mode === 'live')}
           onClick={() => go({ action: 'next' })}
         >
           Next <Icon name="right" size={18} />
         </button>
       </nav>
+      {(pending || issue) && <p className={`command-status ${issue ? 'command-status--error' : ''}`} role="status">
+        {issue || 'Sending to presenter…'}
+      </p>}
       <Footer className="foot--remote" />
 
       {modal === 'song' && <SongEditor song={null} onSave={saveNewSong} onClose={() => setModal(null)} />}
@@ -251,8 +232,8 @@ export default function Remote() {
 function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong, onAddScripture, onAddSongs }) {
   const [tab, setTab] = useState(state.service ? 'service' : 'library')
   const [setlists, setSetlists] = useState([])
-  const [songs, setSongs] = useState(null)
   const [query, setQuery] = useState('')
+  const { songs, error: searchError } = useSongSearch(query, tab === 'library')
   const [error, setError] = useState('')
   const items = state.service?.items ?? []
   const inService = new Set(items.filter((i) => i.kind !== 'scripture').map((i) => i.song))
@@ -263,17 +244,6 @@ function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong,
       .then(setSetlists)
       .catch(() => setError('Cannot reach the presenter.'))
   }, [state.service?.id])
-
-  useEffect(() => {
-    if (tab !== 'library') return
-    const t = setTimeout(() => {
-      api
-        .listSongs(query.trim())
-        .then(setSongs)
-        .catch(() => setError('Cannot reach the presenter.'))
-    }, 200)
-    return () => clearTimeout(t)
-  }, [tab, query])
 
   const row = (key, item, num, addable) => {
     const current = itemMatches(item, state.song)
@@ -368,11 +338,12 @@ function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong,
           </div>
           <ul className="rsongs__list">
             {songs?.map((s) => row(s.id, { kind: 'song', song: s.id, title: s.title, artist: s.artist }, null, !!onAddToService))}
+            {!songs && !searchError && <li className="empty">Loading songs…</li>}
             {songs && !songs.length && <li className="empty">No songs found.</li>}
           </ul>
         </>
       )}
-      {error && <p className="remote__note">{error}</p>}
+      {(tab === 'library' ? searchError : error) && <p className="remote__note">{tab === 'library' ? searchError : error}</p>}
       <p className="rsongs__hint">Tap a song to load it. Tap + to add a song to the service plan.</p>
     </div>
   )
