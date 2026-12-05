@@ -1,9 +1,9 @@
 import { useConfirm, usePrompt } from './dialog'
 import { Icon } from './icons'
-import { defaultServiceName, itemMatches } from './service'
+import { defaultServiceName, isTextEntry, itemMatches, textEntryIcon, textEntryLabel } from './service'
 
 // openSong: the song or scripture open in the slide grid; liveSong: what is on screen.
-export default function ServicePanel({ service, openSong, liveSong, onOpenItem, onAddSongs, onAddScripture }) {
+export default function ServicePanel({ service, openSong, liveSong, onOpenItem, onAddSongs, onAddText }) {
   const { setlists, active, saving } = service
   const confirm = useConfirm()
   const prompt = usePrompt()
@@ -16,7 +16,7 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
   const deleteService = async () => {
     const ok = await confirm({
       title: `Delete “${active.name}”?`,
-      message: 'The service plan and its scriptures are deleted. Songs stay in the library.',
+      message: 'This removes the plan and its service entries.',
       confirmLabel: 'Delete service',
       danger: true,
     })
@@ -24,8 +24,7 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
   }
 
   const removeItem = async (item, index) => {
-    const what = item.kind === 'scripture' ? 'This scripture is deleted.' : 'The song stays in the library.'
-    if (await confirm({ title: `Remove “${item.title}” from the service?`, message: what, confirmLabel: 'Remove', danger: true })) {
+    if (await confirm({ title: `Remove “${item.title}” from the service?`, confirmLabel: 'Remove', danger: true })) {
       service.removeAt(index)
     }
   }
@@ -64,15 +63,15 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
         {active?.items.map((it, i) => (
           <li key={it.id} className={`svc__item ${itemMatches(it, openSong) ? 'is-selected' : ''}`}>
             <button className="svc__open" onClick={() => onOpenItem(it)}>
-              <span className={`svc__num ${it.kind === 'scripture' ? 'svc__num--scripture' : ''}`}>
-                {it.kind === 'scripture' ? <Icon name="book" size={12} /> : i + 1}
+              <span className={`svc__num ${isTextEntry(it) ? 'svc__num--scripture' : ''}`}>
+                {isTextEntry(it) ? <Icon name={textEntryIcon(it.kind)} size={12} /> : i + 1}
               </span>
               <span className="svc__text">
                 <span className="lib__title">
                   {itemMatches(it, liveSong) && <i className="dot" />}
                   {it.title}
                 </span>
-                <span className="lib__artist">{it.kind === 'scripture' ? 'Scripture' : it.artist}</span>
+                <span className="lib__artist">{isTextEntry(it) ? textEntryLabel(it.kind) : it.artist}</span>
               </span>
             </button>
             <span className="svc__tools">
@@ -95,7 +94,7 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
           </li>
         ))}
         {active && !active.items.length && (
-          <li className="empty">Nothing planned yet. Press <b>Add song</b> to pick from the library, or add a scripture.</li>
+          <li className="empty">Add a song, scripture, or the speaker’s key points.</li>
         )}
         {!active && <li className="empty">Plan the songs for a service in order. Press + to start one.</li>}
       </ol>
@@ -105,8 +104,11 @@ export default function ServicePanel({ service, openSong, liveSong, onOpenItem, 
           <button className="btn btn--small" onClick={onAddSongs} disabled={saving}>
             <Icon name="plus" size={14} /> Add song
           </button>
-          <button className="btn btn--small" onClick={onAddScripture} disabled={saving}>
+          <button className="btn btn--small" onClick={() => onAddText('scripture')} disabled={saving}>
             <Icon name="book" size={14} /> Scripture
+          </button>
+          <button className="btn btn--small" onClick={() => onAddText('points')} disabled={saving}>
+            <Icon name="list" size={14} /> Key points
           </button>
           {saving && <span className="muted" role="status">Saving…</span>}
         </div>

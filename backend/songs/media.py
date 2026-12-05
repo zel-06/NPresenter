@@ -1,7 +1,7 @@
 """Uploaded media: receiving files in chunks, deciding what they are, and serving them back.
 
-There is no size limit here. Browsers send a file in pieces that are appended to a ".part" file
-on disk, so even a multi-gigabyte video never has to fit in memory or in one request. A finished
+Browsers send a file in pieces that are appended to a ".part" file on disk, up to the
+configured per-file limit. A finished
 file goes to the media folder, or to Supabase Storage when that is set up (see settings.STORAGES).
 Files in the media folder are served with byte ranges (so videos can seek and loop) and streamed
 in chunks; files in Supabase are served by Supabase.
@@ -65,8 +65,7 @@ def upload_problem(name, size):
                      "(the SUPABASE_S3_... settings), because files kept here are lost on every restart.")
     limit = settings.MEDIA_MAX_UPLOAD_MB
     if limit and size is not None and size > limit * 1024 * 1024:
-        return 413, (f"{name} is {size / 1024 / 1024:.0f} MB, but files can be at most {limit} MB. "
-                     "Make it smaller (for example, export the video at 720p) and upload it again.")
+        return 413, f"“{name}” exceeds the {limit} MB upload limit."
     return None
 
 

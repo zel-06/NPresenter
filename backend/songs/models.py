@@ -4,6 +4,10 @@ from pathlib import PurePath
 from django.db import models
 
 
+TEXT_KINDS = [("scripture", "Scripture"), ("points", "Speaker key points")]
+TEXT_KIND_VALUES = tuple(kind for kind, _ in TEXT_KINDS)
+
+
 class LivePresentation(models.Model):
     """The live snapshot shared by workers using the same database."""
 
@@ -46,15 +50,15 @@ class Setlist(models.Model):
 
 
 class SetlistItem(models.Model):
-    """One entry in a service: a song from the library, or a scripture passage that lives only here."""
+    """One song or text presentation in a service."""
 
-    KINDS = [("song", "Song"), ("scripture", "Scripture")]
+    KINDS = [("song", "Song"), *TEXT_KINDS]
 
     setlist = models.ForeignKey(Setlist, related_name="items", on_delete=models.CASCADE)
     kind = models.CharField(max_length=10, choices=KINDS, default="song")
     song = models.ForeignKey(Song, related_name="+", on_delete=models.CASCADE, null=True, blank=True)
-    title = models.CharField(max_length=200, blank=True)  # scripture reference, e.g. "John 3:16-17"
-    text = models.TextField(blank=True)  # scripture text; a blank line starts a new slide
+    title = models.CharField(max_length=200, blank=True)
+    text = models.TextField(blank=True)
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -62,6 +66,20 @@ class SetlistItem(models.Model):
 
     def __str__(self):
         return f"{self.setlist} #{self.position + 1}: {self.song if self.kind == 'song' else self.title}"
+
+
+class SavedText(models.Model):
+    """A scripture passage or set of key points available across services."""
+
+    kind = models.CharField(max_length=10, choices=TEXT_KINDS)
+    title = models.CharField(max_length=200)
+    text = models.TextField(max_length=20000)
+
+    class Meta:
+        ordering = ["title", "id"]
+
+    def __str__(self):
+        return self.title
 
 
 def _media_path(instance, filename):

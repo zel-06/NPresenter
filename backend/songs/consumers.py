@@ -23,7 +23,7 @@ class LiveConsumer(AsyncJsonWebsocketConsumer):
         await self.channel_layer.group_add(live.GROUP, self.channel_name)
         await self.accept()
         await self.send_json({
-            "type": "state", "state": await read_state(), "shared": settings.LIVE_STATE_SHARED,
+            "type": "state", "state": await read_state(), "shared": settings.LIVE_STATE_SHARED, "stream": live.stream_id(),
         })
         self.subscribed = live_notifications.subscribe(self.channel_layer)
 

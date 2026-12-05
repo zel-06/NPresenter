@@ -1,31 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 
-// Largest picture, video or font, in MB (Supabase's free plan). The server checks it too
-// (MEDIA_MAX_UPLOAD_MB); this just saves sending a file that would be refused.
-export const MAX_UPLOAD_MB = 50
-
 // Uploaded backgrounds (images, videos) and fonts, shared by the background and text panels.
 export function useMedia(notify) {
   const [items, setItems] = useState([])
   const [uploads, setUploads] = useState([]) // in progress: { id, name, progress }
+  const [uploadLimits, setUploadLimits] = useState(undefined)
+  const [uploadErrors, setUploadErrors] = useState({})
 
   useEffect(() => {
     api
       .listMedia()
       .then(setItems)
       .catch(() => {})
+    api
+      .getUploadLimits()
+      .then(setUploadLimits)
+      .catch(() => setUploadLimits(null))
   }, [])
 
   // Uploads one file at a time; returns the files that made it.
   const upload = useCallback(
-    async (files) => {
+    async (files, source) => {
+      const maxUploadMb = uploadLimits?.max_upload_mb
+      const errors = []
+      const queued = files.filter((file) => {
+        if (!maxUploadMb || file.size <= maxUploadMb * 1024 ** 2) return true
+        errors.push(`“${file.name}” exceeds the ${maxUploadMb} MB upload limit.`)
+        return false
+      })
+      setUploadErrors((current) => ({ ...current, [source]: errors }))
       const done = []
-      for (const file of files) {
-        if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-          notify(`${file.name} is ${sizeText(file.size)}, but files can be at most ${MAX_UPLOAD_MB} MB. Make it smaller (for example, export the video at 720p) and upload it again.`, 'error')
-          continue
-        }
+      for (const file of queued) {
         const id = `${Date.now()}-${Math.random()}`
         setUploads((list) => [...list, { id, name: file.name, progress: 0 }])
         try {
@@ -36,14 +42,14 @@ export function useMedia(notify) {
           done.push(item)
           notify(`Uploaded ${file.name}`)
         } catch (e) {
-          notify(e.message, 'error')
+          setUploadErrors((current) => ({ ...current, [source]: [...current[source], e.message] }))
         } finally {
           setUploads((list) => list.filter((u) => u.id !== id))
         }
       }
       return done
     },
-    [notify],
+    [notify, uploadLimits],
   )
 
   const remove = useCallback(
@@ -58,7 +64,7 @@ export function useMedia(notify) {
     [notify],
   )
 
-  return { items, uploads, upload, remove }
+  return { items, uploads, uploadLimits, uploadErrors, upload, remove }
 }
 
 export function sizeText(bytes) {

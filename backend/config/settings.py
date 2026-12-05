@@ -34,7 +34,7 @@ else:
     SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-insecure-key')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', '0' if VERCEL_DEPLOYMENT else '1') == '1'
+DEBUG = not VERCEL_DEPLOYMENT and os.environ.get('DJANGO_DEBUG', '1') == '1'
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
 # Render sets this to the service's own address (e.g. npresenter.onrender.com).
@@ -209,8 +209,7 @@ if USE_SUPABASE_STORAGE:
 # Render's disk is wiped on every restart and deploy, so uploads kept there would vanish:
 # refuse them on Render until Supabase Storage is set up. (Render sets RENDER=true.)
 UPLOADS_DISABLED = not TESTING and bool(os.environ.get('RENDER')) and not USE_SUPABASE_STORAGE
-# Largest upload, in MB: Supabase's free plan takes files up to 50 MB. On a paid plan, raise the
-# bucket's limit, set MEDIA_MAX_UPLOAD_MB to match, and change MAX_UPLOAD_MB in frontend/src/media.js.
+# Match the per-file upload limit to the storage bucket's limit.
 MEDIA_MAX_UPLOAD_MB = int(os.environ.get('MEDIA_MAX_UPLOAD_MB') or 50)
 
 

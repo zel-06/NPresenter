@@ -11,29 +11,36 @@ export function defaultServiceName() {
   return `Sunday Service · ${new Date().toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`
 }
 
-// A service item is a song ({ kind: 'song', song: id }) or a scripture that lives only in that
-// service ({ kind: 'scripture', id, title: reference, text, slides }).
-// On screen, a scripture is shaped like a song: { id: 'scripture-<item id>', kind: 'scripture', item }.
+export const isTextEntry = (entry) => entry?.kind === 'scripture' || entry?.kind === 'points'
+export const textEntryLabel = (kind) => kind === 'scripture' ? 'Scripture' : 'Key points'
+export const textEntryIcon = (kind) => kind === 'scripture' ? 'book' : 'list'
 
-export function scriptureSong(item) {
-  return item && { id: `scripture-${item.id}`, kind: 'scripture', item: item.id, title: item.title, text: item.text, slides: item.slides ?? [] }
+export function textPresentation(entry, saved = false) {
+  if (!entry) return null
+  return saved
+    ? { ...entry, id: `saved-text-${entry.id}`, saved_text: entry.id }
+    : { ...entry, id: `${entry.kind}-${entry.id}`, item: entry.id }
 }
 
 // Is this service item the given song (a library song, or a scripture shaped like one)?
 export function itemMatches(item, song) {
   if (!song) return false
-  return song.kind === 'scripture' ? item.id === song.item : item.kind !== 'scripture' && item.song === song.id
+  return isTextEntry(song) ? item.id === song.item : !isTextEntry(item) && item.song === song.id
 }
 
 // What to send with "goto" / "cue" for a song or a service item.
-export const songTarget = (song) => (song.kind === 'scripture' ? { item_id: song.item } : { song_id: song.id })
-export const itemTarget = (item) => (item.kind === 'scripture' ? { item_id: item.id } : { song_id: item.song })
+export function songTarget(song) {
+  if (song.saved_text != null) return { saved_text_id: song.saved_text }
+  if (isTextEntry(song)) return { item_id: song.item, item_kind: song.kind }
+  return { song_id: song.id }
+}
+export const itemTarget = (item) => isTextEntry(item) ? { item_id: item.id, item_kind: item.kind } : { song_id: item.song }
 
 // Items as the server expects them; real ids are sent back so scriptures keep theirs.
 const payload = (items) =>
   items.map((i) => {
     const id = typeof i.id === 'number' ? i.id : undefined
-    return i.kind === 'scripture' ? { id, kind: 'scripture', title: i.title, text: i.text } : { id, song: i.song }
+    return isTextEntry(i) ? { id, kind: i.kind, title: i.title, text: i.text } : { id, song: i.song }
   })
 
 // Service setlists: the songs for one service, in order. Which service is chosen lives in the
@@ -135,18 +142,20 @@ export function useService(notify, { state, send, connected }) {
     if (saved) notify(`Added “${song.title}” to ${target.name}`)
   }
 
-  // Returns the saved scripture item, or null.
-  const addScripture = async ({ title, text }) => {
-    if (!active) return null
-    const setlist = await writeItems(active, () => api.addSetlistItem(active.id, { kind: 'scripture', title, text }))
+  const addText = async ({ kind, title, text }) => {
+    const target = active ?? (await create(defaultServiceName()))
+    if (!target) return null
+    const setlist = await writeItems(target, () => api.addSetlistItem(target.id, { kind, title, text }))
     if (!setlist) return null
     notify(`Added ${title} to ${setlist.name}`)
-    return setlist.items[setlist.items.length - 1]
+    return setlist.added_item ?? setlist.items.at(-1)
   }
 
-  const updateScripture = (itemId, { title, text }) => {
+  const updateText = async (itemId, { title, text }) => {
     const setlist = setlists.find((entry) => entry.items.some((item) => item.id === itemId))
-    return setlist && commit(setlist, setlist.items.map((item) => (item.id === itemId ? { ...item, title, text } : item)))
+    if (!setlist) return null
+    const saved = await commit(setlist, setlist.items.map((item) => (item.id === itemId ? { ...item, title, text } : item)))
+    return saved?.items.find((item) => item.id === itemId) ?? null
   }
 
   const move = (index, delta) => {
@@ -159,5 +168,5 @@ export function useService(notify, { state, send, connected }) {
 
   const removeAt = (index) => commit(active, active.items.filter((_, i) => i !== index))
 
-  return { setlists, active, saving, select, create, remove, addSong, addScripture, updateScripture, move, removeAt, refresh }
+  return { setlists, active, saving, select, create, remove, addSong, addText, updateText, move, removeAt, refresh }
 }

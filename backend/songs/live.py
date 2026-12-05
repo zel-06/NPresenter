@@ -8,14 +8,15 @@ import copy
 import json
 import re
 import threading
+from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import connection, transaction
 
-from .models import LivePresentation, Media, Setlist, SetlistItem, Song
-from .parsing import parse_slides, scripture_slides
+from .models import LivePresentation, Media, SavedText, Setlist, SetlistItem, Song, TEXT_KIND_VALUES
+from .parsing import parse_slides, text_slides
 
 GROUP = "live"
 POSTGRES_CHANNEL = "npresenter_live_presentation"
@@ -86,6 +87,12 @@ _INITIAL_STATE = {
 }
 _state = copy.deepcopy(_INITIAL_STATE)
 PRESENTATION_ID = 1
+PROCESS_STREAM = uuid4().hex
+
+
+def stream_id():
+    """Revisions in the database survive restarts. In-memory revisions start over."""
+    return "shared" if settings.LIVE_STATE_SHARED else PROCESS_STREAM
 
 
 def snapshot(after_revision=None):
@@ -111,15 +118,24 @@ def _load(song_id):
 
 
 def _load_item(item_id):
-    """A scripture from a service, shaped like a song so every screen can show it."""
-    item = SetlistItem.objects.filter(pk=item_id, kind="scripture").first() if _is_number(item_id) else None
+    item = SetlistItem.objects.filter(pk=item_id, kind__in=TEXT_KIND_VALUES).first() if _is_number(item_id) else None
     if item is None:
         return None
-    return {"id": f"scripture-{item.id}", "kind": "scripture", "item": item.id, "title": item.title,
-            "slides": scripture_slides(item.title, item.text), "background": None}
+    return {"id": f"{item.kind}-{item.id}", "kind": item.kind, "item": item.id, "title": item.title,
+            "slides": text_slides(item.kind, item.title, item.text), "background": None}
+
+
+def _load_saved_text(item_id):
+    item = SavedText.objects.filter(pk=item_id).first() if _is_number(item_id) else None
+    if item is None:
+        return None
+    return {"id": f"saved-text-{item.id}", "kind": item.kind, "saved_text": item.id, "title": item.title,
+            "slides": text_slides(item.kind, item.title, item.text), "background": None}
 
 
 def _load_target(msg):
+    if msg.get("saved_text_id") is not None:
+        return _load_saved_text(msg["saved_text_id"])
     return _load_item(msg["item_id"]) if msg.get("item_id") is not None else _load(msg.get("song_id"))
 
 
@@ -272,9 +288,13 @@ def _forget_media(look, media_id):
 
 
 def _target_id(msg):
+    saved_text_id = msg.get("saved_text_id")
+    if saved_text_id is not None:
+        return f"saved-text-{saved_text_id}" if _is_number(saved_text_id) else None
     item_id = msg.get("item_id")
     if item_id is not None:
-        return f"scripture-{item_id}" if _is_number(item_id) else None
+        kind = "points" if msg.get("item_kind") == "points" else "scripture"
+        return f"{kind}-{item_id}" if _is_number(item_id) else None
     song_id = msg.get("song_id")
     return song_id if _is_number(song_id) else None
 
@@ -384,11 +404,17 @@ def _apply(msg, s):
         song_look = _song_look(loaded)
     elif action == "reload":
         loaded = _load(msg.get("song_id"))
-    elif action == "scripture_reload":
+    elif action == "item_reload":
         current = s["song"]
-        if not current or current.get("kind") != "scripture":
+        if not current or current.get("item") is None:
             return None
         loaded = _load_item(current["item"])
+    elif action == "saved_text_reload":
+        current = s["song"]
+        item_id = msg.get("saved_text_id")
+        if item_id is None or not current or current.get("saved_text") != item_id:
+            return None
+        loaded = _load_saved_text(item_id)
     elif action == "service":
         service = _load_service(msg.get("id"))
     elif action == "look":
@@ -410,7 +436,9 @@ def _apply(msg, s):
         # A song with a saved look brings it along when it goes up.
         if switching and song_look:
             _apply_look(s["look"], *song_look)
-    elif action == "scripture_reload":
+    elif action in ("item_reload", "saved_text_reload", "reload"):
+        if action == "reload" and (not s["song"] or s["song"]["id"] != msg.get("song_id")):
+            return None
         if loaded is None or not loaded["slides"]:
             s["song"], s["index"] = None, None
             if s["mode"] == "live":
@@ -454,17 +482,6 @@ def _apply(msg, s):
         if s["service"] == service:
             return None
         s["service"] = service
-    elif action == "reload":
-        if not s["song"] or s["song"]["id"] != msg.get("song_id"):
-            return None
-        if loaded is None or not loaded["slides"]:
-            s["song"], s["index"] = None, None
-            if s["mode"] == "live":
-                s["mode"] = "clear"
-        else:
-            s["song"] = loaded
-            if s["index"] is not None:
-                s["index"] = _clamp(s["index"], loaded)
     else:
         return None
     return _changed(s)

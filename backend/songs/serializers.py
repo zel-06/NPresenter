@@ -1,9 +1,9 @@
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import Media, Setlist, SetlistItem, Song
+from .models import Media, SavedText, Setlist, SetlistItem, Song, TEXT_KIND_VALUES
 from . import live
-from .parsing import parse_slides, scripture_slides
+from .parsing import parse_slides, text_slides
 
 
 class SongSerializer(serializers.ModelSerializer):
@@ -32,11 +32,28 @@ class SongListSerializer(serializers.ModelSerializer):
         fields = ["id", "title", "artist", "background"]
 
 
+class SavedTextListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SavedText
+        fields = ["id", "kind", "title"]
+
+
+class SavedTextSerializer(serializers.ModelSerializer):
+    slides = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SavedText
+        fields = ["id", "kind", "title", "text", "slides"]
+
+    def get_slides(self, obj):
+        return text_slides(obj.kind, obj.title, obj.text)
+
+
 def item_data(item):
-    if item.kind == "scripture":
+    if item.kind != "song":
         return {
-            "id": item.id, "kind": "scripture", "song": None, "title": item.title, "artist": "",
-            "text": item.text, "slides": scripture_slides(item.title, item.text),
+            "id": item.id, "kind": item.kind, "song": None, "title": item.title, "artist": "",
+            "text": item.text, "slides": text_slides(item.kind, item.title, item.text),
         }
     return {"id": item.id, "kind": "song", "song": item.song_id, "title": item.song.title, "artist": item.song.artist}
 
@@ -46,18 +63,21 @@ def _int_or_none(value):
 
 
 def clean_items(items):
-    """Validate written items: {"song": id} or {"kind": "scripture", "title", "text"}, each with an optional "id"."""
+    """Validate song and text items, each with an optional ID."""
     if not isinstance(items, list):
         raise serializers.ValidationError("Items must be a list.")
     cleaned, song_ids = [], set()
     for raw in items:
         if not isinstance(raw, dict):
             raise serializers.ValidationError("Each item must be an object.")
-        if raw.get("kind") == "scripture":
+        kind = raw.get("kind", "song")
+        if kind in TEXT_KIND_VALUES:
             title = str(raw.get("title") or "").strip()[:200]
             if not title:
-                raise serializers.ValidationError("A scripture needs a reference, for example John 3:16.")
-            cleaned.append({"id": _int_or_none(raw.get("id")), "kind": "scripture", "song": None,
+                message = ("A scripture needs a reference, for example John 3:16."
+                           if kind == "scripture" else "Speaker key points need a title.")
+                raise serializers.ValidationError(message)
+            cleaned.append({"id": _int_or_none(raw.get("id")), "kind": kind, "song": None,
                             "title": title, "text": str(raw.get("text") or "").strip()[:20000]})
         else:
             song = _int_or_none(raw.get("song"))
@@ -73,7 +93,7 @@ def clean_items(items):
 
 class SetlistSerializer(serializers.ModelSerializer):
     """Items are read as a list. Write the whole list at once with `items` (or just songs with `song_ids`).
-    Items sent back with their "id" keep it, so a scripture that is on screen stays linked."""
+    Items sent back with their "id" keep it, so text slides on screen stay linked."""
 
     items = serializers.SerializerMethodField()
     song_ids = serializers.ListField(child=serializers.IntegerField(), write_only=True, required=False)

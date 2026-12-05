@@ -26,7 +26,8 @@ export default function Stage({
   const media = look.background === 'media' ? look.media : null
   const dim = Number(look.dim) || 0
   const showLogo = mode === 'logo'
-  const showLabel = mode === 'live' && label && (look.showLabel || group === 'scripture')
+  const isTextSlide = group === 'scripture' || group === 'points'
+  const showLabel = mode === 'live' && label && (look.showLabel || isTextSlide)
   const classes = [
     'stage',
     `stage--${look.position || 'center'}`,
@@ -77,7 +78,7 @@ export default function Stage({
             {body}
           </FittedText>
           {showLabel && (
-            <div className={`stage__label ${group === 'scripture' ? 'stage__label--ref' : ''}`}>{label}</div>
+            <div className={`stage__label ${isTextSlide ? 'stage__label--ref' : ''}`}>{label}</div>
           )}
         </div>
       )}

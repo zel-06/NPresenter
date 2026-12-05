@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useConfirm } from './dialog'
 import { FONTS, FONT_GROUPS, WEIGHTS, familyCss, fontCss } from './fonts'
 import { Icon } from './icons'
+import UploadFeedback from './UploadFeedback'
 
 const ALIGNS = [
   ['left', 'alignLeft', 'Align left'],
@@ -334,16 +335,18 @@ function FontPicker({ look, setLook, media }) {
               <input
                 type="file"
                 accept=".ttf,.otf,.woff,.woff2"
+                aria-describedby="font-upload-limit"
                 multiple
                 hidden
                 onChange={(e) => {
                   const files = [...e.target.files]
                   e.target.value = ''
-                  media.upload(files)
+                  if (files.length) media.upload(files, 'font')
                 }}
               />
             </label>
           </div>
+          <UploadFeedback limits={media.uploadLimits} errors={media.uploadErrors.font} source="font" />
           {media.uploads.length > 0 && (
             <p className="fontpick__note">Uploading {media.uploads.map((u) => u.name).join(', ')}…</p>
           )}

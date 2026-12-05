@@ -1,19 +1,33 @@
 import json
+import logging
 import os
 import socket
 
+from django.conf import settings
 from django.db.models import Q
 from django.http import JsonResponse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
 from . import live, media, online
-from .models import Media, Setlist, SetlistItem, Song
-from .parsing import format_for_slides, scripture_slides
-from .serializers import MediaSerializer, SetlistSerializer, SongListSerializer, SongSerializer, clean_items
+from .models import Media, SavedText, Setlist, SetlistItem, Song, TEXT_KIND_VALUES
+from .parsing import format_for_slides, text_slides
+from .serializers import (
+    MediaSerializer, SavedTextListSerializer, SavedTextSerializer,
+    SetlistSerializer, SongListSerializer, SongSerializer, clean_items, item_data,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@never_cache
+@require_GET
+def live_state(request):
+    return JsonResponse({"state": live.snapshot(), "stream": live.stream_id()})
 
 
 class SongViewSet(viewsets.ModelViewSet):
@@ -68,6 +82,31 @@ class SongViewSet(viewsets.ModelViewSet):
         return Response({"added": len(new), "skipped": len(items) - len(new)})
 
 
+class SavedTextViewSet(viewsets.ModelViewSet):
+    def get_queryset(self):
+        queryset = SavedText.objects.all()
+        if self.action == "list":
+            kind = self.request.query_params.get("kind")
+            query = self.request.query_params.get("q", "").strip()
+            if kind:
+                queryset = queryset.filter(kind=kind)
+            if query:
+                queryset = queryset.filter(Q(title__icontains=query) | Q(text__icontains=query))
+        return queryset
+
+    def get_serializer_class(self):
+        return SavedTextListSerializer if self.action == "list" else SavedTextSerializer
+
+    def perform_update(self, serializer):
+        item = serializer.save()
+        live.apply_and_broadcast({"action": "saved_text_reload", "saved_text_id": item.id})
+
+    def perform_destroy(self, instance):
+        item_id = instance.id
+        instance.delete()
+        live.apply_and_broadcast({"action": "saved_text_reload", "saved_text_id": item_id})
+
+
 class SetlistViewSet(viewsets.ModelViewSet):
     queryset = Setlist.objects.prefetch_related("items__song")
     serializer_class = SetlistSerializer
@@ -76,7 +115,7 @@ class SetlistViewSet(viewsets.ModelViewSet):
     # that is on screen follows its edits too.
     def _changed(self, setlist_id):
         live.apply_and_broadcast({"action": "service_reload", "id": setlist_id})
-        live.apply_and_broadcast({"action": "scripture_reload"})
+        live.apply_and_broadcast({"action": "item_reload"})
 
     def perform_update(self, serializer):
         self._changed(serializer.save().id)
@@ -88,15 +127,16 @@ class SetlistViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="items")
     def add_item(self, request, pk=None):
-        """Append one song ({"song": id}) or scripture ({"kind": "scripture", "title", "text"})."""
+        """Append a song or a text entry to the service."""
         setlist = self.get_object()
         data = clean_items([dict(request.data)])[0]
-        SetlistItem.objects.create(
+        item = SetlistItem.objects.create(
             setlist=setlist, position=setlist.items.count(), kind=data["kind"],
             song_id=data["song"], title=data["title"], text=data["text"],
         )
         self._changed(setlist.id)
-        return Response(SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data, status=status.HTTP_201_CREATED)
+        saved = SetlistSerializer(Setlist.objects.get(pk=setlist.pk)).data
+        return Response({**saved, "added_item": item_data(item)}, status=status.HTTP_201_CREATED)
 
 
 class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
@@ -140,8 +180,11 @@ EXPIRED = "This upload has expired. Please upload the file again."
 
 
 @csrf_exempt
-@require_POST
+@never_cache
+@require_http_methods(["GET", "POST"])
 def upload_start(request):
+    if request.method == "GET":
+        return JsonResponse({"max_upload_mb": settings.MEDIA_MAX_UPLOAD_MB or None})
     # The browser says what is coming, so a file that can't be kept is refused before it is sent.
     try:
         data = json.loads(request.body or b"{}")
@@ -151,7 +194,14 @@ def upload_start(request):
     problem = media.upload_problem(str(data.get("name") or "This file")[:255], size)
     if problem:
         return JsonResponse({"detail": problem[1]}, status=problem[0])
-    return JsonResponse({"id": media.start_upload()}, status=201)
+    try:
+        upload_id = media.start_upload()
+    except OSError:
+        logger.exception("Could not allocate temporary storage for an upload")
+        return JsonResponse({
+            "detail": "The upload could not start because temporary storage is unavailable on the server.",
+        }, status=503)
+    return JsonResponse({"id": upload_id}, status=201)
 
 
 @csrf_exempt
@@ -195,8 +245,9 @@ def upload_finish(request, upload_id):
     item = Media(name=name, kind=kind, content_type=content_type, size=os.path.getsize(path))
     try:
         item.file.name = media.store_part(path, item, name)
-    except media.StorageError as e:
-        return JsonResponse({"detail": f"{name} could not be saved to storage: {e}"}, status=502)
+    except (media.StorageError, OSError):
+        logger.exception("Could not save an uploaded media file")
+        return JsonResponse({"detail": f"“{name}” could not be saved to storage. Please try again."}, status=502)
     item.save()
     return JsonResponse(MediaSerializer(item).data, status=201)
 
@@ -227,10 +278,11 @@ def network(request):
 @api_view(["POST"])
 def format_lyrics(request):
     """Re-flow pasted lyrics into slides of N lines (used by the song editor)."""
-    if request.data.get("kind") == "scripture":
+    kind = request.data.get("kind")
+    if kind in TEXT_KIND_VALUES:
         title = str(request.data.get("title") or "").strip()[:200]
         text = str(request.data.get("text") or "").strip()[:20000]
-        return Response({"slides": scripture_slides(title, text)})
+        return Response({"slides": text_slides(kind, title, text)})
     try:
         lines = int(request.data.get("lines_per_slide", 2))
     except (TypeError, ValueError):

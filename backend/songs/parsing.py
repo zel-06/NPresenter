@@ -83,6 +83,17 @@ def scripture_slides(reference, text):
     return slides
 
 
+def text_slides(kind, title, text):
+    if kind == "scripture":
+        return scripture_slides(title, text)
+
+    points = (chunk for line in text.splitlines() if line.strip() for chunk in _split_long(line.strip()))
+    return [
+        {"index": index, "label": title, "group": "points", "text": point}
+        for index, point in enumerate(points)
+    ]
+
+
 def parse_slides(lyrics):
     """Split raw lyrics into slides.
 

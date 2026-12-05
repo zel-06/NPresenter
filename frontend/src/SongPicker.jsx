@@ -15,7 +15,7 @@ export default function SongPicker({ service, onAdded, onClose, askBeforeDuplica
   const [busy, setBusy] = useState(false)
   const confirm = useConfirm()
   const notify = useNotify()
-  const inService = new Set(service.items.filter((i) => i.kind !== 'scripture').map((i) => i.song))
+  const inService = new Set(service.items.filter((i) => i.song != null).map((i) => i.song))
 
   // Songs are added one at a time, in order: each request appends to the end of the service.
   const add = async (list) => {

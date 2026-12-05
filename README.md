@@ -88,15 +88,18 @@ limit. New media uploads remain unreliable on this deployment.
 Use the **Service** tab in the library to plan the songs for a service in order. Press **Add song** to choose
 from the library: tap a song to add it, or tick several and press **Add N songs**. Songs already in the service
 have a check mark. You can also open a song and press **Add to service**. Reorder with the arrows. While a song
-from the service is open, **Next song** (or the **N** key) opens the next one.
+from the service is open, **Next item** (or the **N** key) opens the next entry.
 
-### Scripture
+### Saved scripture and speaker key points
 
-Press **Scripture** in the Service panel to add a Bible passage to that service. Type the reference (for example
-*John 3:16-17 (NIV)*) and paste the verses. A blank line starts a new slide, long paragraphs are split
-automatically, and the reference shows in the corner of every slide. A scripture belongs to that one service
-only; it is not added to the song library, and removing it from the service deletes it. Open it and press
-**Edit** to change it; if it is on screen, the screen updates as soon as you save.
+In **Saved**, choose **Scripture** or **Key points** and create an entry. For scripture, type the reference and
+paste the verses. For a speaker, give the notes a title and enter one point per line. The editor previews the
+slides, and long text splits automatically. Save the entry, then tap a slide to show it or use **Add to service**
+to place a copy in a service plan.
+
+From **Service**, choose **Scripture** or **Key points** to prepare slides for the current service. **Save to Saved**
+keeps a reusable copy. Saved entries and service copies can be edited independently. Saving a song or its design
+keeps the current tab selected.
 
 ## Logo and messages
 
@@ -132,11 +135,11 @@ Click **Remote** in the operator screen and scan the QR code with a phone on the
 
 - **Screen buttons**: the bar under the header has a clock and **Clear**, **Black** and **Logo**, the same as
   on the operator screen. Pressing Black or Logo again turns it off.
-- **Slides**: tap a slide card or use Prev / Next. **Prev song / Next song**
+- **Slides**: tap a slide card or use Prev / Next. **Prev item / Next item**
   step through the service plan.
-- **Songs**: pick a song or scripture from the service plan (or switch to another service), or search
+- **Songs**: pick a song, scripture, or key points from the service plan (or switch to another service), or search
   **All songs**. In the service plan, **+ Song** opens the library to add songs (tick several to add them
-  together) and **Scripture** adds a passage. In All songs, **+** on a row adds that song to the service, and
+  together). **Scripture** and **Key points** open their slide editors. In All songs, **+** on a row adds that song to the service, and
   **New** writes a new song and adds it to the library and the service.
 
 Choosing a song *loads* it with the screen cleared; tap Next or a slide to show the lyrics. The operator

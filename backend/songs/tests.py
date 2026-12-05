@@ -301,9 +301,12 @@ class RemoteStorageTests(TestCase):
 
     def test_storage_failure_is_reported(self):
         with mock.patch.object(InMemoryStorage, "save", side_effect=OSError("bucket is full")):
-            upload_id, res = self.chunked("bg.png", b"x")
+            with self.assertLogs("songs.views", level="ERROR") as logs:
+                upload_id, res = self.chunked("bg.png", b"x")
         self.assertEqual(res.status_code, 502)
-        self.assertIn("bucket is full", res.json()["detail"])
+        self.assertIn("could not be saved to storage", res.json()["detail"])
+        self.assertNotIn("bucket is full", res.json()["detail"])
+        self.assertIn("bucket is full", logs.output[0])
         self.assertFalse(Media.objects.exists())
         self.assertFalse(os.path.exists(media.part_path(upload_id)))
 
@@ -314,11 +317,21 @@ class UploadLimitTests(TestCase):
         self.client = APIClient()
 
     def test_too_big_is_refused_before_sending(self):
+        limits = self.client.get("/api/media/uploads/")
+        self.assertEqual(limits.json(), {"max_upload_mb": 1})
         res = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 3 * 1024 * 1024}, format="json")
         self.assertEqual(res.status_code, 413)
-        self.assertIn("Loop.mp4 is 3 MB", res.json()["detail"])
-        ok = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 1000}, format="json")
+        self.assertIn("“Loop.mp4” exceeds the 1 MB upload limit", res.json()["detail"])
+        ok = self.client.post("/api/media/uploads/", {"name": "Loop.mp4", "size": 1024 * 1024}, format="json")
         self.assertEqual(ok.status_code, 201)
+
+    def test_unwritable_temporary_storage_returns_a_readable_error(self):
+        with mock.patch("songs.media.start_upload", side_effect=OSError("read-only internal path")):
+            with self.assertLogs("songs.views", level="ERROR"):
+                res = self.client.post("/api/media/uploads/", {"name": "bg.png", "size": 10}, format="json")
+        self.assertEqual(res.status_code, 503)
+        self.assertIn("temporary storage is unavailable", res.json()["detail"])
+        self.assertNotIn("internal path", res.json()["detail"])
 
     def test_too_big_is_refused_while_sending(self):
         upload_id = self.client.post("/api/media/uploads/").json()["id"]  # size not given
@@ -387,6 +400,11 @@ class SharedPresentationTests(TestCase):
         self.assertEqual(live.snapshot(), final)
         self.assertEqual(live.snapshot(after_revision=first["revision"]), final)
         self.assertIsNone(live.snapshot(after_revision=final["revision"]))
+        fallback = client.get("/api/live/state/")
+        self.assertEqual(fallback.json(), {
+            "state": final, "stream": "shared",
+        })
+        self.assertIn("no-store", fallback["Cache-Control"])
 
 
 class ScriptureTests(TestCase):
@@ -445,6 +463,44 @@ class ScriptureTests(TestCase):
         other = Song.objects.create(title="Other")
         res = self.client.post(f"/api/setlists/{self.setlist.id}/items/", {"song": other.id}, format="json")
         self.assertEqual([i["title"] for i in res.data["items"]], ["Song", "Other"])
+
+
+@override_settings(LIVE_STATE_SHARED=True)
+class SavedTextTests(TestCase):
+    def test_scripture_can_be_saved_and_presented_without_a_service(self):
+        data = {"kind": "scripture", "title": "John 3:16", "text": "16 For God so loved the world."}
+        res = self.client.post("/api/saved-text/", data, content_type="application/json")
+        self.assertEqual(res.status_code, 201)
+        entry = res.json()
+        self.assertEqual(self.client.get("/api/saved-text/?kind=scripture&q=John").json(), [
+            {"id": entry["id"], "kind": "scripture", "title": data["title"]},
+        ])
+        self.assertEqual(self.client.get("/api/saved-text/?kind=points").json(), [])
+        shown = live.apply({"action": "goto", "saved_text_id": entry["id"], "index": 0})
+        self.assertEqual(shown["song"]["slides"], entry["slides"])
+
+    def test_key_points_preview_saved_and_service_slides_match(self):
+        client = APIClient()
+        service = Setlist.objects.create(name="Sunday")
+        data = {"kind": "points", "title": "Sunday message", "text": "Listen first\nPut it into practice"}
+        preview = client.post("/api/format/", data, format="json").data["slides"]
+        entry = client.post("/api/saved-text/", data, format="json").data
+        self.assertEqual([slide["text"] for slide in preview], ["Listen first", "Put it into practice"])
+        self.assertEqual(entry["slides"], preview)
+        item = client.post(f"/api/setlists/{service.id}/items/", data, format="json").data["added_item"]
+        self.assertEqual(item["slides"], preview)
+        self.assertEqual(live.apply({"action": "next", "item_id": item["id"], "item_kind": "points"})["index"], 0)
+        self.assertEqual(live.apply({"action": "next", "item_id": item["id"], "item_kind": "points"})["index"], 1)
+
+        live.apply({"action": "goto", "saved_text_id": entry["id"], "index": 1})
+        updated = {**data, "text": "Updated point"}
+        self.assertEqual(client.put(f"/api/saved-text/{entry['id']}/", updated, format="json").status_code, 200)
+        projected = live.snapshot()
+        self.assertEqual(projected["index"], 0)
+        self.assertEqual(projected["song"]["slides"][0]["text"], "Updated point")
+        self.assertEqual(service.items.get(pk=item["id"]).text, data["text"])
+        self.assertEqual(client.delete(f"/api/saved-text/{entry['id']}/").status_code, 204)
+        self.assertIsNone(live.snapshot()["song"])
 
 
 class SongBackgroundTests(TestCase):

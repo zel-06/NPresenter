@@ -5,11 +5,11 @@ import ScreenClock from './ScreenClock'
 import { useNotify } from './dialog'
 import Footer from './Footer'
 import { BrandMark, Icon } from './icons'
-import ScriptureEditor from './ScriptureEditor'
-import { itemMatches, itemTarget, songTarget } from './service'
+import { isTextEntry, itemMatches, itemTarget, songTarget, textEntryIcon, textEntryLabel } from './service'
 import SongEditor from './SongEditor'
 import SongPicker from './SongPicker'
 import { useSongSearch } from './songSearch'
+import TextSlideEditor from './TextSlideEditor'
 import { useLive } from './live'
 
 const MODE_NOTE = {
@@ -30,7 +30,7 @@ const SCREEN_ACTIONS = {
 export default function Remote() {
   const { state, send, connected, pending, issue } = useLive()
   const [view, setView] = useState('slides') // 'slides' | 'songs'
-  const [modal, setModal] = useState(null) // null | 'song' | 'scripture' | 'add-songs'
+  const [modal, setModal] = useState(null)
   const notify = useNotify()
   const slides = state.song?.slides ?? []
   const service = state.service
@@ -81,9 +81,9 @@ export default function Remote() {
     else notify(`Added “${saved.title}” to the library`)
   }
 
-  const saveScripture = async ({ title, text }) => {
+  const saveServiceText = async ({ kind, title, text }) => {
     try {
-      const setlist = await api.addSetlistItem(service.id, { kind: 'scripture', title, text })
+      const setlist = await api.addSetlistItem(service.id, { kind, title, text })
       setModal(null)
       notify(`Added ${title} to ${setlist.name}`)
       return true
@@ -91,6 +91,13 @@ export default function Remote() {
       notify(e.message, 'error')
       return false
     }
+  }
+
+  const saveTextCopy = async (data) => {
+    const item = await api.createSavedText(data)
+    setModal(null)
+    notify(`Saved “${item.title}”`)
+    return true
   }
 
   const atStart = state.index == null || state.index <= 0
@@ -109,7 +116,7 @@ export default function Remote() {
       <header className="remote__bar">
         <BrandMark size={30} />
         <span className="remote__title">
-          {state.song?.kind === 'scripture' && <Icon name="book" size={14} />} {state.song?.title ?? 'No song loaded'}
+          {isTextEntry(state.song) && <Icon name={textEntryIcon(state.song.kind)} size={14} />} {state.song?.title ?? 'No song loaded'}
         </span>
         {slides.length > 0 && (
           <span className="remote__count">
@@ -153,11 +160,11 @@ export default function Remote() {
           {items.length > 0 && (servicePos >= 0 || nextItem) && (
             <div className="remote__songnav">
               <button disabled={!prevItem || !canControlSlides} onClick={() => cue(prevItem)}>
-                <Icon name="left" size={16} /> Prev song
+                <Icon name="left" size={16} /> Prev item
               </button>
               <span>{servicePos >= 0 ? `${servicePos + 1} / ${items.length}` : 'Service'}</span>
               <button disabled={!nextItem || !canControlSlides} onClick={() => cue(nextItem)} title={nextItem?.title}>
-                {servicePos >= 0 ? 'Next song' : 'First song'} <Icon name="right" size={16} />
+                {servicePos >= 0 ? 'Next item' : 'First item'} <Icon name="right" size={16} />
               </button>
             </div>
           )}
@@ -200,7 +207,7 @@ export default function Remote() {
           onSelectService={selectService}
           onAddToService={service ? addToService : null}
           onNewSong={() => setModal('song')}
-          onAddScripture={service ? () => setModal('scripture') : null}
+          onAddText={service ? setModal : null}
           onAddSongs={service ? () => setModal('add-songs') : null}
         />
       )}
@@ -225,21 +232,27 @@ export default function Remote() {
       {modal === 'song' && <SongEditor song={null} onSave={saveNewSong} onClose={() => setModal(null)} />}
       {/* The live service update refreshes the list, so nothing to reload after adding. */}
       {modal === 'add-songs' && service && <SongPicker service={service} askBeforeDuplicate={false} onClose={() => setModal(null)} />}
-      {modal === 'scripture' && service && (
-        <ScriptureEditor serviceName={service.name} onSave={saveScripture} onClose={() => setModal(null)} />
+      {(modal === 'scripture' || modal === 'points') && service && (
+        <TextSlideEditor
+          kind={modal}
+          saveLabel="Add to service"
+          onSave={saveServiceText}
+          onSaveCopy={saveTextCopy}
+          onClose={() => setModal(null)}
+        />
       )}
     </div>
   )
 }
 
-function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong, onAddScripture, onAddSongs }) {
+function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong, onAddText, onAddSongs }) {
   const [tab, setTab] = useState(state.service ? 'service' : 'library')
   const [setlists, setSetlists] = useState([])
   const [query, setQuery] = useState('')
   const { songs, error: searchError } = useSongSearch(query, tab === 'library')
   const [error, setError] = useState('')
   const items = state.service?.items ?? []
-  const inService = new Set(items.filter((i) => i.kind !== 'scripture').map((i) => i.song))
+  const inService = new Set(items.filter((i) => i.song != null).map((i) => i.song))
 
   useEffect(() => {
     api
@@ -254,13 +267,13 @@ function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong,
       <li key={key} className="pick-row">
         <button className={`pick ${current ? 'is-current' : ''}`} onClick={() => onCue(item)}>
           {num != null && (
-            <span className={`svc__num ${item.kind === 'scripture' ? 'svc__num--scripture' : ''}`}>
-              {item.kind === 'scripture' ? <Icon name="book" size={12} /> : num}
+            <span className={`svc__num ${isTextEntry(item) ? 'svc__num--scripture' : ''}`}>
+              {isTextEntry(item) ? <Icon name={textEntryIcon(item.kind)} size={12} /> : num}
             </span>
           )}
           <span className="pick__text">
             <span className="pick__title">{item.title}</span>
-            <span className="pick__artist">{item.kind === 'scripture' ? 'Scripture' : item.artist}</span>
+            <span className="pick__artist">{isTextEntry(item) ? textEntryLabel(item.kind) : item.artist}</span>
           </span>
           {current && <span className="pick__live">{state.mode === 'live' ? 'On screen' : 'Loaded'}</span>}
         </button>
@@ -308,20 +321,23 @@ function RemoteSongs({ state, onCue, onSelectService, onAddToService, onNewSong,
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
-            {onAddSongs && (
+          </div>
+          {onAddSongs && (
+            <div className="rsongs__add">
               <button className="btn" onClick={onAddSongs}>
                 <Icon name="plus" size={15} /> Song
               </button>
-            )}
-            {onAddScripture && (
-              <button className="btn" onClick={onAddScripture}>
+              <button className="btn" onClick={() => onAddText('scripture')}>
                 <Icon name="book" size={15} /> Scripture
               </button>
-            )}
-          </div>
+              <button className="btn" onClick={() => onAddText('points')}>
+                <Icon name="list" size={15} /> Key points
+              </button>
+            </div>
+          )}
           <ol className="rsongs__list">
             {items.map((it, i) => row(`${it.id}-${i}`, it, i + 1, false))}
-            {state.service && !items.length && <li className="empty">This service is empty. Tap Song or Scripture to add to it.</li>}
+            {state.service && !items.length && <li className="empty">Add a song, scripture, or key points to this service.</li>}
             {!state.service && <li className="empty">Plan a service on the operator computer, or pick from All songs.</li>}
           </ol>
         </>

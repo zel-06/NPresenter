@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { BACKGROUNDS, CUSTOM_DEFAULT, CUSTOM_PRESETS, customCss } from './backgrounds'
 import { useConfirm } from './dialog'
 import { Icon } from './icons'
-import { MAX_UPLOAD_MB, sizeText } from './media'
+import { sizeText } from './media'
+import UploadFeedback from './UploadFeedback'
 
 const TYPES = [
   ['solid', 'Solid'],
@@ -149,7 +150,7 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
   const items = media.items.filter((m) => m.kind !== 'font')
   const current = look.background === 'media' ? look.media : null
 
-  const upload = (files) => files.length && media.upload(files)
+  const upload = (files) => files.length && media.upload(files, 'background')
   const onDrop = (e) => {
     e.preventDefault()
     setDragging(false)
@@ -173,6 +174,7 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
           <input
             type="file"
             accept="image/*,video/*"
+            aria-describedby="background-upload-limit"
             multiple
             hidden
             onChange={(e) => {
@@ -183,6 +185,7 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
           />
         </label>
       </div>
+      <UploadFeedback limits={media.uploadLimits} errors={media.uploadErrors.background} source="background" />
 
       {(items.length > 0 || media.uploads.length > 0) && (
         <div className="media-grid">
@@ -234,9 +237,6 @@ function MediaBackgrounds({ look, setLook, media, onRestart }) {
           Drop pictures or videos here, or press Upload.
         </p>
       )}
-      <p className="media-bg__limit">
-        Up to {MAX_UPLOAD_MB} MB per file. Larger files are not accepted and won't be uploaded.
-      </p>
 
       {current && (
         <div className="media-ctl">

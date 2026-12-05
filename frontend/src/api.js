@@ -1,24 +1,39 @@
 const BASE = import.meta.env.VITE_API_URL || '/api'
 
-async function request(path, options = {}) {
+function responseJson(res) {
+  return res.headers.get('content-type')?.includes('json') ? res.json().catch(() => null) : null
+}
+
+function errorMessage(res, body, fallback) {
+  const isMessage = (value) => typeof value === 'string' && value.trim() && value.length <= 320
+    && !/<[^>]+>|&lt;[^&]+&gt;/i.test(value)
+  if (isMessage(body?.detail)) return body.detail
+  if (res.status < 500 && body && typeof body === 'object') {
+    for (const value of Object.values(body)) {
+      const messages = Array.isArray(value) ? value : [value]
+      const message = messages.find(isMessage)
+      if (message) return message
+    }
+  }
+  if (res.status === 413) return 'The request exceeds the server’s upload size limit.'
+  return fallback ?? (res.status >= 500
+    ? 'The server encountered an error. Please try again.'
+    : `The server could not complete the request (HTTP ${res.status}).`)
+}
+
+async function request(path, options = {}, fallback) {
   const res = await fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   })
-  if (!res.ok) {
-    const body = await res.text()
-    let message = body
-    try {
-      message = JSON.parse(body).detail || body
-    } catch {
-      // plain text error
-    }
-    throw new Error(message || `${res.status} ${res.statusText}`)
-  }
-  return res.status === 204 ? null : res.json()
+  if (res.status === 204) return null
+  const body = await responseJson(res)
+  if (!res.ok || body === null) throw new Error(errorMessage(res, body, fallback))
+  return body
 }
 
 export const api = {
+  liveState: (signal) => request('/live/state/', { signal, cache: 'no-store' }),
   listSongs: (q = '', signal) => request(`/songs/${q ? `?q=${encodeURIComponent(q)}` : ''}`, { signal }),
   getSong: (id, signal) => request(`/songs/${id}/`, { signal }),
   createSong: (data) => request('/songs/', { method: 'POST', body: JSON.stringify(data) }),
@@ -31,8 +46,14 @@ export const api = {
     request('/online/import/', { method: 'POST', body: JSON.stringify({ id, lines_per_slide: linesPerSlide }) }),
   formatLyrics: (lyrics, linesPerSlide) =>
     request('/format/', { method: 'POST', body: JSON.stringify({ lyrics, lines_per_slide: linesPerSlide }) }),
-  previewScripture: (title, text, signal) =>
-    request('/format/', { method: 'POST', body: JSON.stringify({ kind: 'scripture', title, text }), signal }),
+  previewText: (kind, title, text, signal) =>
+    request('/format/', { method: 'POST', body: JSON.stringify({ kind, title, text }), signal }),
+  listSavedText: (kind, query, signal) =>
+    request(`/saved-text/?${new URLSearchParams({ kind, q: query })}`, { signal }),
+  getSavedText: (id, signal) => request(`/saved-text/${id}/`, { signal }),
+  createSavedText: (data) => request('/saved-text/', { method: 'POST', body: JSON.stringify(data) }),
+  updateSavedText: (id, data) => request(`/saved-text/${id}/`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteSavedText: (id) => request(`/saved-text/${id}/`, { method: 'DELETE' }),
   exportSongs: () => request('/songs/export/'),
   importSongs: (data) => request('/songs/import/', { method: 'POST', body: JSON.stringify(data) }),
   listSetlists: () => request('/setlists/'),
@@ -43,6 +64,7 @@ export const api = {
   // A song's saved look is kept in its `background` field (named for when it held only that).
   saveSongLook: (id, look) => request(`/songs/${id}/`, { method: 'PATCH', body: JSON.stringify({ background: look }) }),
   listMedia: () => request('/media/'),
+  getUploadLimits: () => request('/media/uploads/'),
   deleteMedia: (id) => request(`/media/${id}/`, { method: 'DELETE' }),
   uploadMedia: (file, onProgress) => upload(file, onProgress),
 }
@@ -53,24 +75,25 @@ const PIECE = 8 * 1024 * 1024
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function upload(file, onProgress) {
+  const fallback = `“${file.name}” could not be uploaded. The server returned an unexpected response. Please try again.`
   // Name and size first, so the server can refuse a file it can't keep before it is sent.
   const { id } = await request('/media/uploads/', {
     method: 'POST',
     body: JSON.stringify({ name: file.name, size: file.size }),
-  })
+  }, fallback)
   let offset = 0
   onProgress?.(0)
   while (offset < file.size) {
-    offset = await sendPiece(file, id, offset)
+    offset = await sendPiece(file, id, offset, fallback)
     onProgress?.(offset / file.size)
   }
   return request(`/media/uploads/${id}/finish/`, {
     method: 'POST',
     body: JSON.stringify({ name: file.name, content_type: file.type }),
-  })
+  }, fallback)
 }
 
-async function sendPiece(file, id, offset) {
+async function sendPiece(file, id, offset, fallback) {
   for (let attempt = 1; ; attempt++) {
     let res
     try {
@@ -86,8 +109,8 @@ async function sendPiece(file, id, offset) {
       }
       throw new Error(`Upload of ${file.name} stopped. Is the backend running?`)
     }
-    const body = await res.json().catch(() => ({}))
-    if (res.ok || res.status === 409) return body.size // 409: the server says where to carry on
-    throw new Error(body.detail || `Upload of ${file.name} failed (${res.status}).`)
+    const body = await responseJson(res)
+    if ((res.ok || res.status === 409) && Number.isInteger(body?.size)) return body.size
+    throw new Error(errorMessage(res, body, fallback))
   }
 }
