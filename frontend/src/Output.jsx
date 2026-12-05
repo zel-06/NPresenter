@@ -4,7 +4,7 @@ import Stage from './Stage'
 import { liveSlide, useLive } from './live'
 
 export default function Output() {
-  const { state } = useLive()
+  const { state } = useLive({ display: true })
   const slide = liveSlide(state)
 
   useEffect(() => {

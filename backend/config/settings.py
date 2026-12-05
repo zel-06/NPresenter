@@ -103,7 +103,9 @@ if DATABASE_URL:
     # connection is free, so nothing may outlive a transaction: no kept-open connections,
     # no server-side cursors and no prepared statements.
     DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
-    DATABASES['default']['OPTIONS'] = {'sslmode': 'require', 'prepare_threshold': None}
+    _database_options = DATABASES['default'].setdefault('OPTIONS', {})
+    _database_options.setdefault('sslmode', 'require')
+    _database_options['prepare_threshold'] = None
 else:
     DATABASES = {
         'default': {
@@ -217,4 +219,5 @@ CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}
 LIVE_STATE_SHARED = not TESTING and (
     VERCEL_DEPLOYMENT or os.environ.get('DJANGO_SHARED_LIVE_STATE') == '1'
 )
+LIVE_NOTIFY_DATABASE_URL = os.environ.get('DJANGO_LIVE_NOTIFY_DATABASE_URL', '')
 

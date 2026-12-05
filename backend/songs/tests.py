@@ -385,6 +385,8 @@ class SharedPresentationTests(TestCase):
         self.assertGreater(final["revision"], first["revision"])
         self.assertEqual(LivePresentation.objects.get().state, final)
         self.assertEqual(live.snapshot(), final)
+        self.assertEqual(live.snapshot(after_revision=first["revision"]), final)
+        self.assertIsNone(live.snapshot(after_revision=final["revision"]))
 
 
 class ScriptureTests(TestCase):

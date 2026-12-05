@@ -11,12 +11,13 @@ import threading
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 
 from .models import LivePresentation, Media, Setlist, SetlistItem, Song
 from .parsing import parse_slides, scripture_slides
 
 GROUP = "live"
+POSTGRES_CHANNEL = "npresenter_live_presentation"
 MAX_MESSAGE = 500
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # A preset key ("sans"), an installed font's family name, or "media:<id>" for an uploaded font.
@@ -86,11 +87,17 @@ _state = copy.deepcopy(_INITIAL_STATE)
 PRESENTATION_ID = 1
 
 
-def snapshot():
+def snapshot(after_revision=None):
+    """Return the current state, or None when a sync client already has it."""
     if settings.LIVE_STATE_SHARED:
-        state = LivePresentation.objects.filter(pk=PRESENTATION_ID).values_list("state", flat=True).first()
+        presentation = LivePresentation.objects.filter(pk=PRESENTATION_ID)
+        if after_revision is not None:
+            return presentation.filter(state__revision__gt=after_revision).values_list("state", flat=True).first()
+        state = presentation.values_list("state", flat=True).first()
         return copy.deepcopy(_INITIAL_STATE) if state is None else state
     with _lock:
+        if after_revision is not None and _state["revision"] <= after_revision:
+            return None
         return copy.deepcopy(_state)
 
 
@@ -302,6 +309,10 @@ def apply(msg):
         if state is not None:
             presentation.state = state
             presentation.save(update_fields=["state"])
+            if connection.vendor == "postgresql":
+                # PostgreSQL delivers this only if and when the snapshot commits.
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_notify(%s, '')", [POSTGRES_CHANNEL])
         return state
 
 
@@ -411,8 +422,8 @@ def _apply(msg, s):
     return _changed(s)
 
 
-def broadcast(state, reply=None):
-    async_to_sync(get_channel_layer().group_send)(GROUP, {"type": "live.state", "state": state, "reply": reply})
+def broadcast(state):
+    async_to_sync(get_channel_layer().group_send)(GROUP, {"type": "live.state", "state": state})
 
 
 def apply_and_broadcast(msg):

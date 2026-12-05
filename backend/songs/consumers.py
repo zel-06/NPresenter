@@ -1,46 +1,64 @@
-from asgiref.sync import async_to_sync
-from channels.generic.websocket import JsonWebsocketConsumer
+from channels.db import database_sync_to_async
+from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
-from . import live
+from . import live, live_notifications
+
+read_state = database_sync_to_async(live.snapshot, thread_sensitive=False)
+apply_command = database_sync_to_async(live.apply, thread_sensitive=False)
 
 
-class LiveConsumer(JsonWebsocketConsumer):
+class LiveConsumer(AsyncJsonWebsocketConsumer):
     """Every connected screen joins one group and gets the full state on each change."""
 
-    def connect(self):
-        async_to_sync(self.channel_layer.group_add)(live.GROUP, self.channel_name)
-        self.accept()
-        self.send_json({
-            "type": "state", "state": live.snapshot(), "shared": settings.LIVE_STATE_SHARED,
+    async def __call__(self, scope, receive, send):
+        self.subscribed = False
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self.subscribed:
+                await live_notifications.unsubscribe()
+
+    async def connect(self):
+        await self.channel_layer.group_add(live.GROUP, self.channel_name)
+        await self.accept()
+        await self.send_json({
+            "type": "state", "state": await read_state(), "shared": settings.LIVE_STATE_SHARED,
         })
+        self.subscribed = live_notifications.subscribe(self.channel_layer)
 
-    def disconnect(self, code):
-        async_to_sync(self.channel_layer.group_discard)(live.GROUP, self.channel_name)
+    async def disconnect(self, code):
+        await self.channel_layer.group_discard(live.GROUP, self.channel_name)
 
-    def receive_json(self, content, **kwargs):
+    async def receive_json(self, content, **kwargs):
         if not isinstance(content, dict):
             return
         if content.get("action") == "sync":
-            state = live.snapshot()
+            revision = content.get("revision")
+            state = await read_state(after_revision=revision if type(revision) is int and revision >= 0 else None)
             response = {"type": "sync"}
-            if state["revision"] != content.get("revision"):
+            if state is not None:
                 response["state"] = state
-            self.send_json(response)
+            await self.send_json(response)
             return
         request_id = content.get("requestId")
-        state = live.apply(content)
+        state = await apply_command(content)
         if state is not None:
-            live.broadcast(state, reply=(self.channel_name, request_id))
+            payload = {"type": "state", "state": state}
+            if request_id is not None:
+                payload["requestId"] = request_id
+            try:
+                await self.send_json(payload)
+            finally:
+                await self.channel_layer.group_send(live.GROUP, {
+                    "type": "live.state", "state": state, "exclude": self.channel_name,
+                })
         elif request_id is not None:
             rejected = content.get("action") in ("cue", "goto") or (
                 content.get("action") == "next" and live._target_id(content) is not None
             )
-            self.send_json({"type": "ack", "requestId": request_id, "rejected": rejected})
+            await self.send_json({"type": "ack", "requestId": request_id, "rejected": rejected})
 
-    def live_state(self, event):
-        payload = {"type": "state", "state": event["state"]}
-        reply = event.get("reply")
-        if reply and reply[0] == self.channel_name:
-            payload["requestId"] = reply[1]
-        self.send_json(payload)
+    async def live_state(self, event):
+        if event.get("exclude") != self.channel_name:
+            await self.send_json({"type": "state", "state": event["state"]})

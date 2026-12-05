@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const LOCAL_SYNC_MS = 12000
 const SHARED_SYNC_MS = 750
+const DISPLAY_SYNC_MS = 250
 const CONNECTION_TIMEOUT_MS = 5000
 const RECONNECT_MS = 1000
 
@@ -40,7 +41,7 @@ export const EMPTY_STATE = {
   },
 }
 
-export function useLive() {
+export function useLive({ display = false } = {}) {
   const [state, setState] = useState(EMPTY_STATE)
   const [connected, setConnected] = useState(false)
   const [pending, setPending] = useState(null)
@@ -63,6 +64,7 @@ export function useLive() {
       ws.current = sock
       let revision = -1
       let syncDelay = LOCAL_SYNC_MS
+      let lastCheck = 0
       let checking = false
       const reconnect = () => {
         if (stopped || ws.current !== sock) return
@@ -83,6 +85,7 @@ export function useLive() {
         if (!ready.current || checking || sock.readyState !== WebSocket.OPEN) return
         clearTimeout(syncTimer)
         checking = true
+        lastCheck = performance.now()
         sock.send(JSON.stringify({ action: 'sync', revision }))
         responseTimer = setTimeout(reconnect, CONNECTION_TIMEOUT_MS)
       }
@@ -90,20 +93,21 @@ export function useLive() {
       sock.onmessage = (e) => {
         if (stopped || ws.current !== sock) return
         const msg = JSON.parse(e.data)
-        if (msg.state && (msg.state.revision ?? revision) >= revision) {
+        if (msg.state && (msg.state.revision == null || msg.state.revision > revision)) {
           revision = msg.state.revision ?? revision
           setState({ ...msg.state, look: { ...EMPTY_STATE.look, ...msg.state.look } })
         }
         if (!ready.current && msg.type === 'state') {
           clearTimeout(responseTimer)
-          syncDelay = msg.shared ? SHARED_SYNC_MS : LOCAL_SYNC_MS
+          if (msg.shared) syncDelay = display ? DISPLAY_SYNC_MS : SHARED_SYNC_MS
           ready.current = true
           setConnected(true)
           syncTimer = setTimeout(checkSocket, syncDelay)
         } else if (msg.type === 'sync') {
           clearTimeout(responseTimer)
           checking = false
-          syncTimer = setTimeout(checkSocket, syncDelay)
+          const elapsed = performance.now() - lastCheck
+          syncTimer = setTimeout(checkSocket, Math.max(50, syncDelay - elapsed))
         }
         if (inFlight.current !== null && msg.requestId === inFlight.current) {
           inFlight.current = null
@@ -138,7 +142,7 @@ export function useLive() {
       ws.current?.close()
       ws.current = null
     }
-  }, [])
+  }, [display])
 
   const send = useCallback((msg) => {
     const socket = ws.current

@@ -8,7 +8,7 @@ const MODE_NOTE = { clear: 'Screen cleared', black: 'Black screen', logo: 'Logo 
 
 // Confidence monitor for the worship team: big current lyric, the next one, and a clock.
 export default function StageDisplay() {
-  const { state, connected } = useLive()
+  const { state, connected } = useLive({ display: true })
   const slide = liveSlide(state)
   const slides = state.song?.slides ?? []
   const next = slides[(state.index ?? -1) + 1]

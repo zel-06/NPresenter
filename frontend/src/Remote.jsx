@@ -95,6 +95,9 @@ export default function Remote() {
 
   const atStart = state.index == null || state.index <= 0
   const atEnd = state.index != null && state.index >= slides.length - 1
+  const pendingIndex = pending?.action === 'next' ? Math.min((state.index ?? -1) + 1, slides.length - 1)
+    : pending?.action === 'prev' ? Math.max((state.index ?? 0) - 1, 0)
+    : pending?.action === 'goto' ? pending.index : null
 
   const items = service?.items ?? []
   const servicePos = state.song ? items.findIndex((i) => itemMatches(i, state.song)) : -1
@@ -163,7 +166,7 @@ export default function Remote() {
             {slides.map((s) => (
               <li key={s.index}>
                 <button
-                  className={`remote__slide g-${s.group} ${s.index === state.index ? 'is-current' : ''} ${pending?.action === 'goto' && s.index === pending.index ? 'is-pending' : ''}`}
+                  className={`remote__slide g-${s.group} ${s.index === state.index ? 'is-current' : ''} ${s.index === pendingIndex ? 'is-pending' : ''}`}
                   onClick={() => go({ action: 'goto', ...songTarget(state.song), index: s.index })}
                   disabled={!canControlSlides}
                   aria-current={s.index === state.index ? 'true' : undefined}

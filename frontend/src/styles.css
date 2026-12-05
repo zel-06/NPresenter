@@ -1002,7 +1002,7 @@ input:focus, select:focus, textarea:focus {
   letter-spacing: .08em;
 }
 .stage--logo {
-  background: linear-gradient(135deg, #fff19a 0%, #e5ac33 52%, #8a4d15 100%);
+  background: linear-gradient(180deg, #00f500, #0bd31a);
 }
 .stage--logo .stage__media, .stage--logo .stage__dim { visibility: hidden; }
 .stage__logo {
@@ -1018,7 +1018,7 @@ input:focus, select:focus, textarea:focus {
   height: auto;
   max-height: 86%;
   object-fit: contain;
-  filter: drop-shadow(0 0 3cqw rgba(255, 221, 115, .35)) drop-shadow(0 .6cqw 1.6cqw rgba(0, 0, 0, .45));
+  filter: drop-shadow(0 .6cqw 1.6cqw rgba(0, 0, 0, .45));
   user-select: none;
   animation: logo-in .7s ease-out;
 }
