@@ -214,4 +214,7 @@ MEDIA_MAX_UPLOAD_MB = int(os.environ.get('MEDIA_MAX_UPLOAD_MB') or 50)
 
 ASGI_APPLICATION = 'config.asgi.application'
 CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
+LIVE_STATE_SHARED = not TESTING and (
+    VERCEL_DEPLOYMENT or os.environ.get('DJANGO_SHARED_LIVE_STATE') == '1'
+)
 

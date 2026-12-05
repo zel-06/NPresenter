@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+const LOCAL_SYNC_MS = 12000
+const SHARED_SYNC_MS = 750
+const CONNECTION_TIMEOUT_MS = 5000
+const RECONNECT_MS = 1000
+
 // The live state lives on the Django server; every screen (operator, output,
 // stage display, phone remote) holds a WebSocket and gets the full state on each change.
 export const EMPTY_STATE = {
@@ -49,21 +54,56 @@ export function useLive() {
   useEffect(() => {
     let stopped = false
     let retry
+    let syncTimer
+    let responseTimer
+    let checkSocket
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
       const sock = new WebSocket(`${proto}://${window.location.host}/ws/live/`)
       ws.current = sock
       let revision = -1
+      let syncDelay = LOCAL_SYNC_MS
+      let checking = false
+      const reconnect = () => {
+        if (stopped || ws.current !== sock) return
+        ws.current = null
+        ready.current = false
+        setConnected(false)
+        clearTimeout(syncTimer)
+        clearTimeout(responseTimer)
+        if (inFlight.current !== null) setIssue('Connection lost before the presenter confirmed the command.')
+        inFlight.current = null
+        clearTimeout(deadline.current)
+        setPending(null)
+        sock.close()
+        retry = setTimeout(connect, RECONNECT_MS)
+      }
+      responseTimer = setTimeout(reconnect, CONNECTION_TIMEOUT_MS)
+      checkSocket = () => {
+        if (!ready.current || checking || sock.readyState !== WebSocket.OPEN) return
+        clearTimeout(syncTimer)
+        checking = true
+        sock.send(JSON.stringify({ action: 'sync', revision }))
+        responseTimer = setTimeout(reconnect, CONNECTION_TIMEOUT_MS)
+      }
       // "connected" means the server's state has arrived, not just that the socket opened.
       sock.onmessage = (e) => {
         if (stopped || ws.current !== sock) return
         const msg = JSON.parse(e.data)
-        if (msg.type === 'state' && (msg.state.revision ?? revision) >= revision) {
+        if (msg.state && (msg.state.revision ?? revision) >= revision) {
           revision = msg.state.revision ?? revision
-          // Fill in look keys an older server doesn't send.
           setState({ ...msg.state, look: { ...EMPTY_STATE.look, ...msg.state.look } })
+        }
+        if (!ready.current && msg.type === 'state') {
+          clearTimeout(responseTimer)
+          syncDelay = msg.shared ? SHARED_SYNC_MS : LOCAL_SYNC_MS
           ready.current = true
           setConnected(true)
+          syncTimer = setTimeout(checkSocket, syncDelay)
+        } else if (msg.type === 'sync') {
+          clearTimeout(responseTimer)
+          checking = false
+          syncTimer = setTimeout(checkSocket, syncDelay)
         }
         if (inFlight.current !== null && msg.requestId === inFlight.current) {
           inFlight.current = null
@@ -72,24 +112,31 @@ export function useLive() {
           if (msg.rejected) setIssue('The presenter could not load that selection.')
         }
       }
-      sock.onclose = () => {
-        if (stopped || ws.current !== sock) return
-        ready.current = false
-        setConnected(false)
-        if (inFlight.current !== null) setIssue('Connection lost before the presenter confirmed the command.')
-        inFlight.current = null
-        clearTimeout(deadline.current)
-        setPending(null)
-        retry = setTimeout(connect, 1000)
+      sock.onclose = reconnect
+      sock.onerror = reconnect
+    }
+    const resume = () => {
+      if (document.hidden) return
+      if (ws.current) checkSocket()
+      else {
+        clearTimeout(retry)
+        connect()
       }
     }
     connect()
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
     return () => {
       stopped = true
       ready.current = false
       clearTimeout(retry)
+      clearTimeout(syncTimer)
+      clearTimeout(responseTimer)
       clearTimeout(deadline.current)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
       ws.current?.close()
+      ws.current = null
     }
   }, [])
 

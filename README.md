@@ -59,10 +59,13 @@ For a custom domain, add its hostname to `DJANGO_ALLOWED_HOSTS`. Configure the e
 Storage variables from `backend/.env.example` to serve previously stored backgrounds and fonts.
 
 The library API and live controls allow unauthenticated writes. Public access to the deployment
-therefore allows visitors to change the library and projected content. Live state and broadcasts
-are process-local, so screens on different function instances can diverge. Uploads stage chunks
-on local disk, and an 8 MiB chunk exceeds Vercel's default 4.5 MB request limit. New uploads
-and multi-screen synchronization are unreliable on this deployment.
+therefore allows visitors to change the library and projected content. Live presentation state
+is shared in PostgreSQL. Run migrations before deploying an update that adds a table, and use
+separate databases for deployment environments that should run separate presentations. On other
+hosts running multiple Django workers, set `DJANGO_SHARED_LIVE_STATE=1` with PostgreSQL.
+
+Uploads stage chunks on local disk, and an 8 MiB chunk exceeds Vercel's default 4.5 MB request
+limit. New media uploads remain unreliable on this deployment.
 
 ## Screens
 

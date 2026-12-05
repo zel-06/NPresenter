@@ -4,6 +4,12 @@ from pathlib import PurePath
 from django.db import models
 
 
+class LivePresentation(models.Model):
+    """The live snapshot shared by workers using the same database."""
+
+    state = models.JSONField()
+
+
 class Song(models.Model):
     title = models.CharField(max_length=200)
     artist = models.CharField(max_length=200, blank=True)

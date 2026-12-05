@@ -8,7 +8,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from . import live, media
-from .models import Media, Setlist, Song
+from .models import LivePresentation, Media, Setlist, Song
 from .parsing import format_for_slides, parse_slides
 
 
@@ -364,6 +364,27 @@ class ServeMediaTests(TransactionTestCase):
         res = await self.async_client.get("/media/../manage.py")
         self.assertEqual(res.status_code, 404)
 
+
+
+@override_settings(LIVE_STATE_SHARED=True)
+class SharedPresentationTests(TestCase):
+    def test_new_song_and_scripture_update_the_shared_snapshot(self):
+        client = APIClient()
+        service = Setlist.objects.create(name="Shared service")
+        live.apply({"action": "service", "id": service.id})
+        song = client.post("/api/songs/", {"title": "New song", "lyrics": "One\n\nTwo"}, format="json").data
+        first = live.apply({"action": "goto", "song_id": song["id"], "index": 0})
+        self.assertEqual(live.snapshot()["song"]["title"], "New song")
+        res = client.post(f"/api/setlists/{service.id}/items/", {
+            "kind": "scripture", "title": "John 3:16", "text": "16 First verse\n17 Second verse",
+        }, format="json")
+        item = res.data["items"][-1]
+        live.apply({"action": "goto", "item_id": item["id"], "index": 0})
+        final = live.apply({"action": "next"})
+        self.assertEqual(final["song"]["slides"][final["index"]]["text"], "17 Second verse")
+        self.assertGreater(final["revision"], first["revision"])
+        self.assertEqual(LivePresentation.objects.get().state, final)
+        self.assertEqual(live.snapshot(), final)
 
 
 class ScriptureTests(TestCase):

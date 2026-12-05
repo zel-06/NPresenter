@@ -1,5 +1,6 @@
 from asgiref.sync import async_to_sync
 from channels.generic.websocket import JsonWebsocketConsumer
+from django.conf import settings
 
 from . import live
 
@@ -10,13 +11,22 @@ class LiveConsumer(JsonWebsocketConsumer):
     def connect(self):
         async_to_sync(self.channel_layer.group_add)(live.GROUP, self.channel_name)
         self.accept()
-        self.send_json({"type": "state", "state": live.snapshot()})
+        self.send_json({
+            "type": "state", "state": live.snapshot(), "shared": settings.LIVE_STATE_SHARED,
+        })
 
     def disconnect(self, code):
         async_to_sync(self.channel_layer.group_discard)(live.GROUP, self.channel_name)
 
     def receive_json(self, content, **kwargs):
         if not isinstance(content, dict):
+            return
+        if content.get("action") == "sync":
+            state = live.snapshot()
+            response = {"type": "sync"}
+            if state["revision"] != content.get("revision"):
+                response["state"] = state
+            self.send_json(response)
             return
         request_id = content.get("requestId")
         state = live.apply(content)
