@@ -27,15 +27,22 @@ TESTING = len(sys.argv) > 1 and sys.argv[1] == 'test'
 
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-insecure-key')
+VERCEL_DEPLOYMENT = os.environ.get('VERCEL') == '1' and os.environ.get('VERCEL_ENV') != 'development'
+if VERCEL_DEPLOYMENT:
+    SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
+else:
+    SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-only-insecure-key')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DJANGO_DEBUG', '1') == '1'
+DEBUG = os.environ.get('DJANGO_DEBUG', '0' if VERCEL_DEPLOYMENT else '1') == '1'
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
 # Render sets this to the service's own address (e.g. npresenter.onrender.com).
 if os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
     ALLOWED_HOSTS.append(os.environ['RENDER_EXTERNAL_HOSTNAME'])
+for variable in ('VERCEL_URL', 'VERCEL_BRANCH_URL', 'VERCEL_PROJECT_PRODUCTION_URL'):
+    if os.environ.get(variable):
+        ALLOWED_HOSTS.append(os.environ[variable])
 
 
 # Application definition
@@ -140,7 +147,8 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # The built React app (npm run build), served by config.frontend in production.
 FRONTEND_DIST = BASE_DIR.parent / 'frontend' / 'dist'

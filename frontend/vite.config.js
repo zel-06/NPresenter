@@ -8,7 +8,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: true, // listen on the LAN so phones can open /remote
-    proxy: {
+    // Vercel dev owns the public routes and assigns each service its own port.
+    proxy: process.env.VERCEL === '1' ? undefined : {
       '/api': { target: backend, changeOrigin: true },
       '/media': { target: backend, changeOrigin: true }, // uploaded backgrounds and fonts
       '/ws': { target: backend.replace(/^http/, 'ws'), ws: true, changeOrigin: true },

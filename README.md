@@ -45,6 +45,25 @@ cd frontend; npm run dev
 Open http://localhost:5173 for the operator screen. Click **Output**, drag that window to the projector or TV, and double-click it to go fullscreen.
 The moon/sun button in the top bar switches between the light green theme and a dark theme for dim sound booths.
 
+## Vercel
+
+Import the repository as one Vercel project with its Root Directory set to the directory containing
+`vercel.json`. Run `vercel dev --local` there to exercise both services together.
+Vite serves the operator, output, stage and remote screens. Django serves `/api/`, `/ws/live/`,
+`/media/`, `/admin/` and `/static/`. The browser uses the project domain for the API and WebSocket.
+Leave `VITE_API_URL` unset. No service bindings are needed.
+
+Set `DJANGO_SECRET_KEY` and `DATABASE_URL` in the Vercel environment for each deployment target.
+Run `python manage.py migrate` from `backend/` against the corresponding database before first use.
+For a custom domain, add its hostname to `DJANGO_ALLOWED_HOSTS`. Configure the existing Supabase
+Storage variables from `backend/.env.example` to serve previously stored backgrounds and fonts.
+
+The library API and live controls allow unauthenticated writes. Public access to the deployment
+therefore allows visitors to change the library and projected content. Live state and broadcasts
+are process-local, so screens on different function instances can diverge. Uploads stage chunks
+on local disk, and an 8 MiB chunk exceeds Vercel's default 4.5 MB request limit. New uploads
+and multi-screen synchronization are unreliable on this deployment.
+
 ## Screens
 
 | Screen | Address | What it is for |
