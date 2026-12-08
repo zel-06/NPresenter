@@ -14,7 +14,8 @@ const DISPLAY_CHECK_MS = 15000
 export const EMPTY_STATE = {
   song: null, // { id, title, slides: [{ index, label, group, text }] }
   index: null,
-  mode: 'clear', // 'live' | 'clear' | 'black' | 'logo' | 'message'
+  mode: 'clear', // 'live' | 'clear' | 'black' | 'logo' | 'media' | 'message'
+  screenMedia: null,
   message: '',
   service: null, // { id, name, items: [{ song, title, artist }] }, the service every device sees
   mediaEpoch: 0, // goes up when the operator restarts the background video

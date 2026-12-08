@@ -76,11 +76,12 @@ export const api = {
 const PIECE = 8 * 1024 * 1024
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function upload(file, onProgress, directUploadMb = 4) {
+async function upload(file, onProgress, directUploadMb = 4, purpose = 'library') {
   const fallback = `“${file.name}” could not be uploaded. The server returned an unexpected response. Please try again.`
   if (file.size <= directUploadMb * 1024 ** 2) {
     const form = new FormData()
     form.set('file', file)
+    form.set('purpose', purpose)
     onProgress?.(0)
     const item = await request('/media/', { method: 'POST', headers: {}, body: form }, fallback)
     onProgress?.(1)
@@ -99,7 +100,7 @@ async function upload(file, onProgress, directUploadMb = 4) {
   }
   return request(`/media/uploads/${id}/finish/`, {
     method: 'POST',
-    body: JSON.stringify({ name: file.name, content_type: file.type }),
+    body: JSON.stringify({ name: file.name, content_type: file.type, size: file.size, purpose }),
   }, fallback)
 }
 

@@ -23,6 +23,7 @@ export default function Output() {
         label={slide?.label}
         group={slide?.group}
         mode={state.mode}
+        screenMedia={state.screenMedia}
         message={state.message}
         look={state.look}
         epoch={state.mediaEpoch}

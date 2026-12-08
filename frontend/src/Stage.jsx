@@ -14,6 +14,7 @@ export default function Stage({
   label,
   group,
   mode = 'live',
+  screenMedia,
   message = '',
   look,
   still = false,
@@ -26,6 +27,7 @@ export default function Stage({
   const media = look.background === 'media' ? look.media : null
   const dim = Number(look.dim) || 0
   const showLogo = mode === 'logo'
+  const showMedia = mode === 'media'
   const isTextSlide = group === 'scripture' || group === 'points'
   const showLabel = mode === 'live' && label && (look.showLabel || isTextSlide)
   const classes = [
@@ -33,7 +35,7 @@ export default function Stage({
     `stage--${look.position || 'center'}`,
     showLogo && 'stage--logo',
     mode === 'black' && 'is-blackout',
-    look.animate && !media && !showLogo && 'stage--animate',
+    look.animate && !media && !showLogo && !showMedia && 'stage--animate',
     className,
   ]
   return (
@@ -48,12 +50,17 @@ export default function Stage({
           fit={look.mediaFit}
           loop={look.mediaLoop}
           still={still}
-          paused={look.mediaPaused || showLogo}
-          sound={sound && look.mediaSound && mode !== 'black' && !showLogo}
+          paused={look.mediaPaused || showLogo || showMedia}
+          sound={sound && look.mediaSound && mode !== 'black' && !showLogo && !showMedia}
           epoch={epoch}
         />
       )}
       {media && dim > 0 && <div className="stage__dim" style={{ background: `rgba(0, 0, 0, ${dim})` }} />}
+      {showMedia && (
+        <div className="stage__screen-media">
+          {screenMedia && <StageMedia key={screenMedia.url} media={screenMedia} fit="contain" loop />}
+        </div>
+      )}
       {showLogo && (
         <div className="stage__logo">
           <img src="/logo.png" alt={`${CHURCH} · ${TAGLINE}`} draggable="false" />

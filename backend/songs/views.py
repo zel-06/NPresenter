@@ -5,6 +5,7 @@ import socket
 
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -157,7 +158,7 @@ class SetlistViewSet(viewsets.ModelViewSet):
 class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
     """Background images and videos, and lyric fonts."""
 
-    queryset = Media.objects.all()
+    queryset = Media.objects.filter(purpose="library")
     serializer_class = MediaSerializer
 
     def create(self, request):
@@ -167,31 +168,73 @@ class MediaViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.Gen
         problem = media.upload_problem(upload.name, upload.size)
         if problem:
             return Response({"detail": problem[1]}, status=problem[0])
-        kind = media.classify(upload.name, upload.content_type)
-        if kind is None:
-            return Response(
-                {"detail": f"{upload.name} is not an image, video or font file."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        item = Media(
-            name=upload.name[:255],
-            kind=kind,
-            content_type=(upload.content_type or "")[:120],
-            size=upload.size or 0,
-        )
-        try:
-            item.file.save(upload.name, upload, save=False)
-        except (BotoCoreError, ClientError, OSError):
-            logger.exception("Could not save an uploaded media file")
-            return Response({"detail": f"“{upload.name}” could not be saved to storage. Please try again."}, status=502)
-        item.save()
-        return Response(MediaSerializer(item).data, status=status.HTTP_201_CREATED)
+        data, code = _save_upload(upload.name, upload.content_type, upload.size,
+                                  request.data.get("purpose") == "screen", upload=upload)
+        return Response(data, status=code)
 
     def perform_destroy(self, instance):
         media_id = instance.id
         instance.file.delete(save=False)
         instance.delete()
         live.apply_and_broadcast({"action": "media_removed", "id": media_id})
+
+
+def _remove_retired_screen_files():
+    # A storage outage leaves a hidden row that the next cleanup can retry.
+    for item in Media.objects.filter(purpose="retired"):
+        try:
+            item.file.delete(save=False)
+            item.delete()
+        except (BotoCoreError, ClientError, OSError):
+            logger.exception("Could not remove retired screen media %s", item.pk)
+
+
+def _save_upload(name, content_type, size, screen, *, upload=None, part=None):
+    storage_name = name
+    if screen:
+        if part:
+            with open(part, "rb") as staged:
+                header = staged.read(128)
+        else:
+            header = upload.read(128)
+            upload.seek(0)
+        extension = media.screen_extension(header)
+        if not extension:
+            if part:
+                os.remove(part)
+            return {"detail": "Choose a supported image, animated GIF, or video."}, 400
+        storage_name = "screen" + extension
+        content_type = media.content_type_for(storage_name)
+        if upload:
+            upload.content_type = content_type
+    kind = media.classify(storage_name, content_type)
+    if kind is None:
+        if part:
+            os.remove(part)
+        return {"detail": f"{name} is not an image, video or font file."}, 400
+    item = Media(name=name[:255], kind=kind, content_type=(content_type or "")[:120], size=size,
+                 purpose="screen" if screen else "library")
+    try:
+        if part:
+            item.file.name = media.store_part(part, item, storage_name)
+        else:
+            item.file.save(storage_name, upload, save=False)
+    except (media.StorageError, BotoCoreError, ClientError, OSError):
+        logger.exception("Could not save an uploaded media file")
+        return {"detail": f"“{name}” could not be saved to storage. Please try again."}, 502
+    try:
+        if screen:
+            state = live.replace_screen_media(item)
+        else:
+            item.save()
+    except DatabaseError:
+        logger.exception("Could not register an uploaded file")
+        item.file.delete(save=False)
+        return {"detail": "The file could not be saved. Please try again."}, 503
+    if screen:
+        transaction.on_commit(lambda: live.broadcast(state), robust=True)
+        transaction.on_commit(_remove_retired_screen_files, robust=True)
+    return MediaSerializer(item).data, 201
 
 
 # Chunked uploads on hosts with writable local storage: start, append pieces in order, finish.
@@ -204,6 +247,7 @@ EXPIRED = "This upload has expired. Please upload the file again."
 @require_http_methods(["GET", "POST"])
 def upload_start(request):
     if request.method == "GET":
+        _remove_retired_screen_files()
         return JsonResponse({"max_upload_mb": media.upload_limit_mb(), "direct_upload_mb": media.DIRECT_UPLOAD_MB})
     # The browser says what is coming, so a file that can't be kept is refused before it is sent.
     try:
@@ -260,18 +304,11 @@ def upload_finish(request, upload_id):
         data = {}
     name = str(data.get("name") or "upload")[:255]
     content_type = str(data.get("content_type") or "")[:120]
-    kind = media.classify(name, content_type)
-    if kind is None:
-        os.remove(path)
-        return JsonResponse({"detail": f"{name} is not an image, video or font file."}, status=400)
-    item = Media(name=name, kind=kind, content_type=content_type, size=os.path.getsize(path))
-    try:
-        item.file.name = media.store_part(path, item, name)
-    except (media.StorageError, OSError):
-        logger.exception("Could not save an uploaded media file")
-        return JsonResponse({"detail": f"“{name}” could not be saved to storage. Please try again."}, status=502)
-    item.save()
-    return JsonResponse(MediaSerializer(item).data, status=201)
+    size = os.path.getsize(path)
+    if data.get("size", size) != size:
+        return JsonResponse({"detail": "The upload is incomplete. Please try again."}, status=400)
+    result, code = _save_upload(name, content_type, size, data.get("purpose") == "screen", part=path)
+    return JsonResponse(result, status=code)
 
 
 def _lan_ips():

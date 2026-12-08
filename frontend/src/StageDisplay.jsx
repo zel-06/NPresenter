@@ -4,7 +4,7 @@ import ScreenClock from './ScreenClock'
 import FittedText from './FittedText'
 import { liveSlide, useLive } from './live'
 
-const MODE_NOTE = { clear: 'Screen cleared', black: 'Black screen', logo: 'Logo on screen' }
+const MODE_NOTE = { clear: 'Screen cleared', black: 'Black screen', logo: 'Logo on screen', media: 'Media on screen' }
 
 // Confidence monitor for the worship team: big current lyric, the next one, and a clock.
 export default function StageDisplay() {

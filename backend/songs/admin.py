@@ -25,3 +25,7 @@ class SetlistAdmin(admin.ModelAdmin):
 class MediaAdmin(admin.ModelAdmin):
     list_display = ["name", "kind", "size", "created_at"]
     list_filter = ["kind"]
+    exclude = ["purpose"]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(purpose="library")

@@ -271,6 +271,53 @@ class MediaTests(TestCase):
         before = live.snapshot()["mediaEpoch"]
         self.assertEqual(live.apply({"action": "media_restart"})["mediaEpoch"], before + 1)
 
+    @override_settings(LIVE_STATE_SHARED=True)
+    def test_replace_screen_upload_while_live(self):
+        background = self.upload("background.png").data
+        song = Song.objects.create(title="Sunday", lyrics="Current slide")
+        live.apply({"action": "goto", "song_id": song.id, "index": 0})
+        first = self.client.post("/api/media/", {
+            "file": SimpleUploadedFile("welcome.gif", b"GIF89a" + bytes(32)), "purpose": "screen",
+        })
+        self.assertEqual(first.status_code, 201)
+        previous = Media.objects.get(pk=first.data["id"]).file
+        snapshot = live.snapshot()
+        self.assertEqual((snapshot["mode"], snapshot["screenMedia"]["url"]), ("media", first.data["url"]))
+        bad = self.client.post("/api/media/", {
+            "file": SimpleUploadedFile("broken.gif", b"unreadable"), "purpose": "screen",
+        })
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(live.snapshot(), snapshot)
+        self.assertTrue(previous.storage.exists(previous.name))
+
+        upload_id = self.client.post("/api/media/uploads/").json()["id"]
+        path = f"/api/media/uploads/{upload_id}/"
+        video = b"\x00\x00\x00\x14ftypisom\x00\x00\x00\x00mp42"
+        self.client.put(path, video, content_type="application/octet-stream")
+        with self.captureOnCommitCallbacks(execute=True):
+            second = self.client.post(path + "finish/", {
+                "purpose": "screen", "name": "loop.mp4", "size": len(video),
+            }, format="json")
+        self.assertEqual(second.status_code, 201)
+        result = second.json()
+        self.assertEqual((result["kind"], live.snapshot()["screenMedia"]["id"]), ("video", result["id"]))
+        self.assertFalse(Media.objects.filter(pk=first.data["id"]).exists())
+        self.assertFalse(previous.storage.exists(previous.name))
+        self.assertEqual([item["id"] for item in self.client.get("/api/media/").data], [background["id"]])
+        self.assertEqual(live.apply({"action": "media"})["mode"], "live")
+        self.assertEqual(live.apply({"action": "media"})["mode"], "media")
+
+    def test_saved_screen_file_is_available_after_local_restart(self):
+        with mock.patch.object(live, "_state", None):
+            upload = self.client.post("/api/media/", {
+                "file": SimpleUploadedFile("welcome.png", b"\x89PNG\r\n\x1a\n" + bytes(32)), "purpose": "screen",
+            })
+            self.assertEqual(upload.status_code, 201)
+            with mock.patch.object(live, "_state", None):
+                self.assertEqual(live.snapshot()["screenMedia"]["id"], upload.data["id"])
+                self.assertEqual(live.apply({"action": "media"})["mode"], "media")
+                self.assertEqual(live.apply({"action": "media"})["mode"], "clear")
+
 
 @override_settings(
     MEDIA_ROOT=tempfile.mkdtemp(prefix="np-media-test-"),

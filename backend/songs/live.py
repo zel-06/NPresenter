@@ -79,13 +79,14 @@ _INITIAL_STATE = {
     "revision": 0,
     "song": None,  # {"id", "title", "slides"}
     "index": None,  # None when a song is cued but no slide shown yet
-    "mode": "clear",  # "live" | "clear" | "black" | "logo" | "message"
+    "mode": "clear",  # "live" | "clear" | "black" | "logo" | "media" | "message"
+    "screenMedia": None,
     "message": "",
     "service": None,  # {"id", "name", "items": [{"song", "title", "artist"}]}; shared by every device
     "mediaEpoch": 0,  # bumped by "media_restart" so every screen restarts the background video
     "look": copy.deepcopy(DEFAULT_LOOK),
 }
-_state = copy.deepcopy(_INITIAL_STATE)
+_state = None
 PRESENTATION_ID = 1
 PROCESS_STREAM = uuid4().hex
 
@@ -93,6 +94,16 @@ PROCESS_STREAM = uuid4().hex
 def stream_id():
     """Revisions in the database survive restarts. In-memory revisions start over."""
     return "shared" if settings.LIVE_STATE_SHARED else PROCESS_STREAM
+
+
+def _local_state():
+    """Called under _lock. The toolbar file survives a single-process server restart."""
+    global _state
+    if _state is None:
+        item = Media.objects.filter(purpose="screen").first()
+        _state = copy.deepcopy(_INITIAL_STATE)
+        _state["screenMedia"] = _media_info(item) if item else None
+    return _state
 
 
 def snapshot(after_revision=None):
@@ -104,9 +115,10 @@ def snapshot(after_revision=None):
         state = presentation.values_list("state", flat=True).first()
         return copy.deepcopy(_INITIAL_STATE) if state is None else state
     with _lock:
-        if after_revision is not None and _state["revision"] <= after_revision:
+        state = _local_state()
+        if after_revision is not None and state["revision"] <= after_revision:
             return None
-        return copy.deepcopy(_state)
+        return copy.deepcopy(state)
 
 
 def _load(song_id):
@@ -200,7 +212,7 @@ def _resolve(patch):
     out = {}
     media = patch.get("media")
     if isinstance(media, dict) and _is_number(media.get("id")):
-        item = Media.objects.filter(pk=int(media["id"]), kind__in=("image", "video")).first()
+        item = Media.objects.filter(pk=int(media["id"]), purpose="library", kind__in=("image", "video")).first()
         out["media"] = _media_info(item) if item else None
     font = patch.get("font")
     if isinstance(font, str) and font.startswith("media:"):
@@ -357,7 +369,7 @@ def apply(msg):
     """Apply a command and return its new snapshot, or None if it changed nothing."""
     if not settings.LIVE_STATE_SHARED:
         with _lock:
-            return _apply(msg, _state)
+            return _apply(msg, _local_state())
 
     action = msg.get("action")
     if connection.vendor == "postgresql" and action in ("next", "prev", "goto"):
@@ -372,18 +384,43 @@ def apply(msg):
 
     with transaction.atomic():
         # Lock the shared row from loading it through saving the next revision.
-        presentation, _ = LivePresentation.objects.select_for_update().get_or_create(
-            pk=PRESENTATION_ID, defaults={"state": _INITIAL_STATE},
-        )
+        presentation = _locked_presentation()
         state = _apply(msg, copy.deepcopy(presentation.state))
         if state is not None:
-            presentation.state = state
-            presentation.save(update_fields=["state"])
-            if connection.vendor == "postgresql":
-                # PostgreSQL delivers this only if and when the snapshot commits.
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_notify(%s, '')", [POSTGRES_CHANNEL])
+            _save_presentation(presentation, state)
         return state
+
+
+def _locked_presentation():
+    presentation, _ = LivePresentation.objects.select_for_update().get_or_create(
+        pk=PRESENTATION_ID, defaults={"state": _INITIAL_STATE},
+    )
+    return presentation
+
+
+def _save_presentation(presentation, state):
+    presentation.state = state
+    presentation.save(update_fields=["state"])
+    if connection.vendor == "postgresql":
+        # PostgreSQL delivers this only if and when the snapshot commits.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_notify(%s, '')", [POSTGRES_CHANNEL])
+
+
+def replace_screen_media(item):
+    """Publish the stored file and retire its predecessor in the same database transaction."""
+    with _lock:
+        with transaction.atomic():
+            presentation = _locked_presentation() if settings.LIVE_STATE_SHARED else None
+            current = presentation.state if presentation else _local_state()
+            Media.objects.filter(purpose="screen").update(purpose="retired")
+            item.save(force_insert=True)
+            state = _changed({**current, "mode": "media", "screenMedia": _media_info(item)})
+            if presentation:
+                _save_presentation(presentation, state)
+        if not presentation:
+            current.update(state)
+    return state
 
 
 def _apply(msg, s):
@@ -467,6 +504,8 @@ def _apply(msg, s):
         _toggle(s, "black")
     elif action == "logo":
         _toggle(s, "logo")
+    elif action == "media" and s.get("screenMedia"):
+        _toggle(s, "media")
     elif action == "message":
         text = str(msg.get("text") or "").strip()[:MAX_MESSAGE]
         if not text:

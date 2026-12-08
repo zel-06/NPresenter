@@ -186,7 +186,7 @@ if USE_SUPABASE_STORAGE:
     _project = urlsplit(SUPABASE_S3_ENDPOINT).hostname.split('.')[0]
     STORAGES = {
         'default': {
-            'BACKEND': 'storages.backends.s3.S3Storage',
+            'BACKEND': 'config.storage.MediaStorage',
             'OPTIONS': {
                 'bucket_name': _bucket,
                 'endpoint_url': SUPABASE_S3_ENDPOINT,

@@ -89,16 +89,19 @@ class SavedText(models.Model):
 def _media_path(instance, filename):
     # A random prefix keeps every URL unique, so browsers can cache files forever.
     folder = "fonts" if instance.kind == "font" else "backgrounds"
+    if instance.purpose == "screen":
+        folder = "screen"
     return f"{folder}/{uuid.uuid4().hex[:12]}-{PurePath(filename).name[-150:]}"
 
 
 class Media(models.Model):
-    """An uploaded background image or video, or a font for the lyrics."""
+    """An uploaded background, lyric font, or full-screen media file."""
 
     KINDS = [("image", "Image"), ("video", "Video"), ("font", "Font")]
 
     name = models.CharField(max_length=255)
     kind = models.CharField(max_length=10, choices=KINDS)
+    purpose = models.CharField(max_length=10, default="library")
     file = models.FileField(upload_to=_media_path, max_length=500)
     content_type = models.CharField(max_length=120, blank=True)
     size = models.BigIntegerField(default=0)
@@ -107,6 +110,10 @@ class Media(models.Model):
     class Meta:
         ordering = ["-created_at"]
         verbose_name_plural = "media"
+        constraints = [
+            models.UniqueConstraint(fields=["purpose"], condition=models.Q(purpose="screen"),
+                                    name="one_current_screen_media"),
+        ]
 
     def __str__(self):
         return self.name

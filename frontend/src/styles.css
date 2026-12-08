@@ -295,10 +295,18 @@ input:focus, select:focus, textarea:focus {
 .now-pill--live { background: #bbf7d0; color: #0a4d26; border-color: #bbf7d0; }
 .now-pill--live i { background: #16a34a; animation: pulse 1.6s ease-in-out infinite; }
 .now-pill--black i { background: #fbbf24; }
-.now-pill--logo i, .now-pill--message i { background: #d9f99d; }
+.now-pill--logo i, .now-pill--media i, .now-pill--message i { background: #d9f99d; }
 .op__clock { font: 600 14px var(--mono); color: #d9fbe3; flex-shrink: 0; }
 
 .op__actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.screen-media-control { display: inline-flex; }
+.screen-media-control:has(.screen-media-control__replace) > .btn:first-child { border-radius: 8px 0 0 8px; }
+.op__bar .screen-media-control .screen-media-control__replace {
+  width: 26px;
+  padding: 0;
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+}
 .op__sep { width: 1px; height: 22px; background: rgba(255, 255, 255, .25); margin: 0 4px; }
 .op__bar .btn { background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .22); color: #fff; }
 .op__bar .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .22); border-color: rgba(255, 255, 255, .45); }
@@ -983,6 +991,7 @@ input:focus, select:focus, textarea:focus {
   pointer-events: none;
 }
 .stage__dim { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.stage__screen-media { position: absolute; inset: 0; z-index: 2; background: #000; }
 .stage__sound {
   position: absolute;
   right: 1.5cqw;
@@ -1407,6 +1416,8 @@ input:focus, select:focus, textarea:focus {
 
 @media (max-width: 480px) {
   .brand__text { display: none; }
+  .op__bar { flex-wrap: wrap; }
+  .op__actions { flex-wrap: wrap; }
 }
 
 /* ---------- confirmation pop-ups ---------- */
@@ -1473,7 +1484,9 @@ input:focus, select:focus, textarea:focus {
 /* ---------- phone remote: screen controls and song lists ---------- */
 .remote__ctl {
   display: grid;
-  grid-template-columns: auto repeat(3, 1fr);
+  grid-template-columns: auto;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   padding: 8px 14px 10px;
@@ -1485,6 +1498,9 @@ input:focus, select:focus, textarea:focus {
 .remote__ctl .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .22); border-color: rgba(255, 255, 255, .45); }
 .remote__ctl .btn.is-on { background: #fff; border-color: #fff; color: #0f5a2c; }
 .remote__ctl .btn.is-on.is-warn { background: #fbbf24; border-color: #fbbf24; color: #2a1a02; }
+@media (max-width: 400px) {
+  .remote__ctl:has(> button:nth-of-type(4)) .icon { display: none; }
+}
 .remote__title .icon { vertical-align: -2px; }
 .rsongs__bar { display: flex; gap: 6px; }
 .rsongs__add { display: flex; flex-wrap: wrap; gap: 6px; }

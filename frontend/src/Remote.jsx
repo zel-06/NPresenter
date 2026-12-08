@@ -16,6 +16,7 @@ const MODE_NOTE = {
   clear: 'Screen is cleared.',
   black: 'Screen is black.',
   logo: 'The church logo is on screen.',
+  media: 'Full-screen media is on screen.',
   message: 'A message is on screen.',
 }
 
@@ -23,6 +24,7 @@ const SCREEN_ACTIONS = {
   clear: { label: 'Clear', icon: 'hide' },
   black: { label: 'Black', icon: 'black' },
   logo: { label: 'Logo', icon: 'logo' },
+  media: { label: 'Media', icon: 'image' },
 }
 
 // Phone remote: changes slides, controls the screen, and switches or adds songs and scriptures.
@@ -51,7 +53,6 @@ export default function Remote() {
     return true
   }
 
-  // Clear / Black / Logo; pressing Black or Logo again turns it off.
   const screen = (action) => {
     if (state.mode === 'clear' && action === 'clear') return
     go({ action })
@@ -128,7 +129,7 @@ export default function Remote() {
 
       <div className="remote__ctl">
         <ScreenClock className="remote__clock" />
-        {Object.entries(SCREEN_ACTIONS).map(([action, info]) => (
+        {Object.entries(SCREEN_ACTIONS).filter(([action]) => action !== 'media' || state.screenMedia).map(([action, info]) => (
           <button
             key={action}
             className={`btn ${state.mode === action ? 'is-on' : ''} ${action === 'black' && state.mode === 'black' ? 'is-warn' : ''}`}

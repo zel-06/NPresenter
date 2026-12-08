@@ -4,6 +4,7 @@ import BackgroundPicker from './BackgroundPicker'
 import { stageBackground } from './backgrounds'
 import { APP_NAME, CHURCH, TAGLINE } from './brand'
 import ScreenClock from './ScreenClock'
+import ScreenMediaButton from './ScreenMediaButton'
 import Footer from './Footer'
 import FittedText from './FittedText'
 import { useConfirm, useNotify } from './dialog'
@@ -31,7 +32,7 @@ const PANES = [
   ['live', 'Live', 'monitor'],
 ]
 const PRESETS = [`Welcome to ${CHURCH}!`, 'Please silence your phones', "Let's pray", 'Tithes & offerings', 'God bless you!']
-const MODE_LABEL = { live: 'Live', clear: 'Clear', black: 'Black', logo: 'Logo', message: 'Message' }
+const MODE_LABEL = { live: 'Live', clear: 'Clear', black: 'Black', logo: 'Logo', media: 'Media', message: 'Message' }
 const LIBRARY_TABS = [['library', 'Library', 'music'], ['saved', 'Saved', 'save'], ['service', 'Service', 'calendar']]
 const SAVED_TABS = [['song', 'Songs'], ['scripture', 'Scripture'], ['points', 'Key points']]
 const MONITOR_TABS = [['live', 'Live', 'monitor'], ['design', 'Design', 'droplet'], ['message', 'Message', 'message']]
@@ -365,13 +366,12 @@ export default function Operator() {
     mode === 'live' && current
       ? // A scripture's slide label is its reference, which is already the title.
         `${state.song.title}${current.label && current.label !== state.song.title ? ` / ${current.label}` : ''}`
-      : mode === 'message'
-        ? state.message
-        : mode === 'logo'
-          ? `${CHURCH} logo`
-          : mode === 'black'
-            ? 'Black screen'
-            : 'Nothing on screen'
+      : ({
+          message: state.message,
+          logo: `${CHURCH} logo`,
+          media: state.screenMedia?.name,
+          black: 'Black screen',
+        }[mode] ?? 'Nothing on screen')
 
   return (
     <div className={`op op--pane-${pane}`}>
@@ -406,6 +406,8 @@ export default function Operator() {
             <Icon name="logo" />
             <span className="btn__label">Logo</span> <kbd>L</kbd>
           </button>
+          <ScreenMediaButton media={state.screenMedia} active={mode === 'media'} connected={connected}
+            onToggle={() => send({ action: 'media' })} limits={mediaLib.uploadLimits} />
           <span className="op__sep" />
           <button className="btn" onClick={() => setModal('qr')} title="Phone remote">
             <Icon name="phone" />
@@ -653,6 +655,7 @@ export default function Operator() {
               label={current?.label}
               group={current?.group}
               mode={mode}
+              screenMedia={state.screenMedia}
               message={state.message}
               look={look}
               epoch={state.mediaEpoch}
@@ -665,7 +668,7 @@ export default function Operator() {
                 Next <Icon name="right" />
               </button>
             </div>
-            {look.background === 'media' && look.media?.kind === 'video' && (
+            {mode !== 'media' && look.background === 'media' && look.media?.kind === 'video' && (
               <div className="mon__steps">
                 <button className="btn" onClick={() => send({ action: 'look', look: { mediaPaused: !look.mediaPaused } })}>
                   <Icon name={look.mediaPaused ? 'play' : 'pause'} /> {look.mediaPaused ? 'Play' : 'Pause'} video

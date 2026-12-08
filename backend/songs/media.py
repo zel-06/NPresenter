@@ -45,6 +45,26 @@ def content_type_for(name):
     return TYPES.get(ext) or mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
+def screen_extension(header):
+    """Choose a playback extension from the file itself for the public screen URL."""
+    for prefix, extension in (
+        (b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"),
+        (b"GIF87a", ".gif"), (b"GIF89a", ".gif"), (b"BM", ".bmp"),
+        (b"\x1a\x45\xdf\xa3", ".webm"), (b"OggS", ".ogv"),
+    ):
+        if header.startswith(prefix):
+            return extension
+    if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+        return ".webp"
+    if header[4:8] == b"ftyp":
+        box_end = min(len(header), int.from_bytes(header[:4], "big"))
+        brands = (header[i:i + 4] for i in range(8, box_end, 4) if i != 12)
+        if any(brand in (b"avif", b"avis") for brand in brands):
+            return ".avif"
+        return ".mov" if header[8:12] == b"qt  " else ".mp4"
+    return None
+
+
 def classify(name, content_type=""):
     """'image', 'video' or 'font' for an uploaded file, or None for anything else."""
     for kind_type in (content_type or "", content_type_for(name)):
@@ -188,7 +208,7 @@ async def serve_media(request, path):
     response = StreamingHttpResponse(body(), status=206 if rng else 200, content_type=content_type_for(full))
     response["Content-Length"] = str(length)
     response["Accept-Ranges"] = "bytes"
-    response["Cache-Control"] = "public, max-age=31536000, immutable"
+    response["Cache-Control"] = "no-store" if path.startswith("screen/") else "public, max-age=31536000, immutable"
     if rng:
         response["Content-Range"] = f"bytes {start}-{end}/{size}"
     return response
